@@ -9,7 +9,7 @@ import { Book } from '../books/book.entity.js';
 import { Member } from '../members/member.entity.js';
 
 @Entity('loans')
-export class loan {
+export class Loan {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
