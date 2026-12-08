@@ -2,7 +2,26 @@
 
 Backend for **Circulation Desk**, a small library circulation system: books, members and loans.
 
-Built with **NestJS 12** and **PostgreSQL 16**.
+Built with **NestJS 12**, **PostgreSQL 16** and **TypeORM**, tested with **Vitest** (unit and e2e) and checked in **GitHub Actions**.
+
+## Features
+
+- Books: create, list with pagination, get, update, delete (blocked when the book has loan history)
+- Members: create, get
+- Loans: borrow and return a book
+  - a book can be on loan to only one member at a time
+  - a member can have at most 3 active loans
+  - the due date is 14 days after the loan
+- Input validation with `class-validator` (400), clear 404 and 409 errors
+- OpenAPI docs at `/docs`
+
+## Design decisions
+
+- **Borrowing runs in a transaction with row locks** (`SELECT … FOR UPDATE` on the book and the member), so two parallel requests cannot both pass the checks.
+- **A partial unique index** (`loans (book_id) WHERE returned_at IS NULL`) guarantees in the database that a book has at most one active loan. The service maps a violation to 409.
+- **Business rules are pure functions** (`loan-rules.ts`), so they are unit tested without a database.
+- **Migrations are written in SQL** and run on application start.
+- Locks are always taken in the same order, book first and then member, to avoid deadlocks.
 
 ## Running locally
 
@@ -13,18 +32,21 @@ Built with **NestJS 12** and **PostgreSQL 16**.
 
 ### First-time setup
 
-- copy .env.example to .env
+- Copy .env.example to .env
 
   ```bash
   cp .env.example .env
   ```
 
-- start database
+- Start database
 
-  ```bash
-  docker compose up -d
-  docker compose ps # status "running"
-  ```
+```bash
+# PostgreSQL with circulation_desk and circulation_desk_test databases
+docker compose up -d
+
+# status "running"
+docker compose ps
+```
 
 Now PostgreSQL 16 is listening on port 5432 with 2 databases:
 
@@ -66,13 +88,36 @@ npm install
 npm run start:dev
 ```
 
+Swagger is available at `http://localhost:3000/docs` after the app starts.
+
+### Tests
+
+```bash
+# unit tests
+npm test
+```
+
+The e2e tests need a running database:
+
+```bash
+docker compose up -d
+```
+
+The e2e tests use the `circulation_desk_test` database. To use a different one, set the `TEST_DATABASE_URL` environment variable.
+Test files run one after another, and the database is cleared before every test.
+
+```bash
+# e2e tests against circulation_desk_test
+npm run test:e2e
+```
+
 ### Troubleshooting
 
 - docker/init-test-db.sql runs only when the volume is empty. After editing it, recreate the volume **(this deletes all database data)**:
 
-  ```bash
-  docker compose down -v
-  ```
+```bash
+docker compose down -v
+```
 
 - If port 5432 is already in use (e.g. by local Postgres), stop local Postgres or change port mapping in docker-compose.yml (left side of '5432:5432', port inside the container stays) and port value in DATABASE_URL .env / .env.example.
 
@@ -103,3 +148,10 @@ The command only reports problems and does not change any files. Rules changed f
 
 - `typescript/no-floating-promises` – **error**: every promise must be awaited, returned or handled (e.g. with `.catch()`)
 - `typescript/no-explicit-any` – **error**: `any` is not allowed; use a real type, or `unknown` when the type is not known
+
+## Next steps
+
+- List a member's loans and overdue loans
+- Reservations queue
+- Authentication for librarians
+- Connect the Next.js frontend of Circulation Desk
