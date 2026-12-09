@@ -9,6 +9,7 @@ import { Paginated, PaginationQueryDto } from '../common/pagination.dto.js';
 import {
   FOREIGN_KEY_VIOLATION,
   isPostgresError,
+  RESTRICT_VIOLATION,
   UNIQUE_VIOLATION,
 } from '../common/postgres-errors.js';
 import { Book } from './book.entity.js';
@@ -72,7 +73,10 @@ export class BooksService {
     try {
       await this.books.remove(book);
     } catch (error) {
-      if (isPostgresError(error, FOREIGN_KEY_VIOLATION)) {
+      if (
+        isPostgresError(error, RESTRICT_VIOLATION) ||
+        isPostgresError(error, FOREIGN_KEY_VIOLATION)
+      ) {
         throw new ConflictException(
           'Cannot delete a book that has loan history',
         );
