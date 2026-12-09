@@ -117,7 +117,7 @@ describe('Library API (e2e)', () => {
       expect(res.body.message).toBe('Book is already on loan');
     });
 
-    it('limit a member to MAX_ACTIVE_LOANS active loans', async () => {
+    it('limits a member to MAX_ACTIVE_LOANS active loans', async () => {
       const memberId = await createMember();
       for (let i = 0; i < MAX_ACTIVE_LOANS; i++) {
         await http
@@ -134,7 +134,7 @@ describe('Library API (e2e)', () => {
       );
     });
 
-    it('lends z book only once when two requests arrive at the same time', async () => {
+    it('lends a book only once when two requests arrive at the same time', async () => {
       const bookId = await createBook();
       const firstMemberId = await createMember('first@example.com');
       const secondMemberId = await createMember('second@example.com');
