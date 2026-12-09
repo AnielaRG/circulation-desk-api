@@ -1,5 +1,7 @@
 # Circulation Desk API
+
 [![CI](https://github.com/AnielaRG/circulation-desk-api/actions/workflows/ci.yml/badge.svg)](https://github.com/AnielaRG/circulation-desk-api/actions/workflows/ci.yml)
+
 Backend for **Circulation Desk**, a small library circulation system: books, members and loans.
 
 Built with **NestJS 12**, **PostgreSQL 16** and **TypeORM**, tested with **Vitest** (unit and e2e) and checked in **GitHub Actions**.
