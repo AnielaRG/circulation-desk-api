@@ -151,9 +151,18 @@ The command only reports problems and does not change any files. Rules changed f
 - `typescript/no-floating-promises` – **error**: every promise must be awaited, returned or handled (e.g. with `.catch()`)
 - `typescript/no-explicit-any` – **error**: `any` is not allowed; use a real type, or `unknown` when the type is not known
 
+## Working with AI
+
+Assistant rules and agent definitions live in `CLAUDE.md` and `.claude/agents/`.
+Code is written by an `implementer` agent and reviewed by a read-only `reviewer`
+before the maintainer reviews it last and commits. Changes to the database
+schema and the HTTP contract are decided by the maintainer, not by an agent.
+
+Review agents hold read-only tool access, enforced in their definitions rather
+than requested in prose.
+
 ## Next steps
 
-- List a member's loans and overdue loans
-- Reservations queue
-- Authentication for librarians
-- Connect the Next.js frontend of Circulation Desk
+Planned work for the API and the web app is tracked in one place: the
+[roadmap](https://github.com/AnielaRG/circulation-desk/blob/main/docs/roadmap.md)
+in the `circulation-desk` repository. API tasks are marked `repo: api`.
