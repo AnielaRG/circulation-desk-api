@@ -4,20 +4,69 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, IsNull } from 'typeorm';
+import {
+  DataSource,
+  FindOptionsWhere,
+  IsNull,
+  LessThan,
+  MoreThanOrEqual,
+  Not,
+} from 'typeorm';
 import { Book } from '../books/book.entity.js';
+import { Clock } from '../common/clock.js';
+import { Paginated } from '../common/pagination.dto.js';
 import {
   isPostgresError,
   UNIQUE_VIOLATION,
 } from '../common/postgres-errors.js';
 import { Member } from '../members/member.entity.js';
 import { CreateLoanDto } from './dto/create-loan.dto.js';
+import { MemberLoansQueryDto } from './dto/member-loans-query.dto.js';
 import { Loan } from './loan.entity.js';
-import { calculateDueDate, getBorrowRejection } from './loan-rules.js';
+import {
+  calculateDueDate,
+  getBorrowRejection,
+  getLoanStatus,
+  type LoanStatus,
+} from './loan-rules.js';
+
+export interface MemberLoan {
+  id: string;
+  loanedAt: Date;
+  dueAt: Date;
+  returnedAt: Date | null;
+  status: LoanStatus;
+  book: { id: string; title: string; author: string };
+}
+
+/** The SQL counterpart of getLoanStatus; `now` is a bound parameter. */
+function statusFilter(
+  status: LoanStatus | undefined,
+  now: Date,
+): FindOptionsWhere<Loan> {
+  switch (status) {
+    case 'returned':
+      return { returnedAt: Not(IsNull()) };
+    case 'overdue':
+      return { returnedAt: IsNull(), dueAt: LessThan(now) };
+    case 'current':
+      return { returnedAt: IsNull(), dueAt: MoreThanOrEqual(now) };
+    case undefined:
+      return {};
+    default: {
+      // Compile-time check: a new LOAN_STATUSES value must get a case above.
+      const unhandled: never = status;
+      throw new Error(`Unhandled loan status: ${String(unhandled)}`);
+    }
+  }
+}
 
 @Injectable()
 export class LoansService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly clock: Clock,
+  ) {}
 
   async borrow(dto: CreateLoanDto): Promise<Loan> {
     try {
@@ -93,6 +142,46 @@ export class LoansService {
       loan.returnedAt = new Date();
       return manager.save(loan);
     });
+  }
+
+  async findByMember(
+    memberId: string,
+    { status, page, limit }: MemberLoansQueryDto,
+  ): Promise<Paginated<MemberLoan>> {
+    const memberExists = await this.dataSource.getRepository(Member).exists({
+      where: { id: memberId },
+    });
+    if (!memberExists) {
+      throw new NotFoundException(`Member ${memberId} not found`);
+    }
+
+    // Read the clock once: the filter and the status of every row use
+    // the same instant.
+    const now = this.clock.now();
+    const [loans, total] = await this.dataSource
+      .getRepository(Loan)
+      .findAndCount({
+        where: { memberId, ...statusFilter(status, now) },
+        relations: { book: true },
+        order: { loanedAt: 'DESC', id: 'DESC' },
+        skip: (page - 1) * limit,
+        take: limit,
+      });
+
+    // `loan.book!` is safe: the relation is always loaded and book_id is NOT NULL.
+    const items = loans.map((loan) => ({
+      id: loan.id,
+      loanedAt: loan.loanedAt,
+      dueAt: loan.dueAt,
+      returnedAt: loan.returnedAt,
+      status: getLoanStatus(loan, now),
+      book: {
+        id: loan.bookId,
+        title: loan.book!.title,
+        author: loan.book!.author,
+      },
+    }));
+    return { items, total, page, limit };
   }
 
   async findOne(id: string): Promise<Loan> {

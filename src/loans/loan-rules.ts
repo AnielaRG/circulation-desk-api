@@ -7,6 +7,30 @@ export function calculateDueDate(loanedAt: Date): Date {
   return new Date(loanedAt.getTime() + LOAN_PERIOD_DAYS * DAY_MS);
 }
 
+export const LOAN_STATUSES = ['current', 'overdue', 'returned'] as const;
+export type LoanStatus = (typeof LOAN_STATUSES)[number];
+
+export interface LoanDates {
+  dueAt: Date;
+  returnedAt: Date | null;
+}
+
+/** A loan is overdue when it is not returned and `now` is after the due date. */
+export function isOverdue(
+  { dueAt, returnedAt }: LoanDates,
+  now: Date,
+): boolean {
+  return returnedAt === null && now.getTime() > dueAt.getTime();
+}
+
+/** The three statuses never overlap: every loan has exactly one. */
+export function getLoanStatus(loan: LoanDates, now: Date): LoanStatus {
+  if (loan.returnedAt !== null) {
+    return 'returned';
+  }
+  return isOverdue(loan, now) ? 'overdue' : 'current';
+}
+
 export interface BorrowCheck {
   bookOnLoan: boolean;
   activeLoansCount: number;
