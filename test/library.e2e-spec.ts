@@ -41,12 +41,14 @@ describe('Library API (e2e)', () => {
   let isbnCounter = 0;
   async function createBook(): Promise<string> {
     isbnCounter++;
-    const res = await http.post('/books').send({
-      isbn: `978000000${String(isbnCounter).padStart(4, '0')}`,
-      title: 'Test book',
-      author: 'Test author',
-    });
-    expect(201);
+    const res = await http
+      .post('/books')
+      .send({
+        isbn: `978000000${String(isbnCounter).padStart(4, '0')}`,
+        title: 'Test book',
+        author: 'Test author',
+      })
+      .expect(201);
     return res.body.id;
   }
 

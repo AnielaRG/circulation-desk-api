@@ -73,6 +73,8 @@ export class BooksService {
     try {
       await this.books.remove(book);
     } catch (error) {
+      // PostgreSQL 18 reports ON DELETE RESTRICT as 23001, earlier versions
+      // report it as 23503, and NO ACTION is 23503 everywhere: check both.
       if (
         isPostgresError(error, RESTRICT_VIOLATION) ||
         isPostgresError(error, FOREIGN_KEY_VIOLATION)
