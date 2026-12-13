@@ -194,6 +194,189 @@ describe('Library API (e2e)', () => {
         .expect(201);
       await http.delete(`/books/${bookId}`).expect(409);
     });
+
+    it('records the loan date and due date from the clock', async () => {
+      fakeNow = new Date('2026-03-01T08:00:00.000Z');
+      const loan = await http
+        .post('/loans')
+        .send({ bookId: await createBook(), memberId: await createMember() })
+        .expect(201);
+      expect(loan.body.loanedAt).toBe('2026-03-01T08:00:00.000Z');
+      expect(loan.body.dueAt).toBe('2026-03-15T08:00:00.000Z');
+    });
+
+    it('records the return date from the clock', async () => {
+      const loan = await http
+        .post('/loans')
+        .send({ bookId: await createBook(), memberId: await createMember() })
+        .expect(201);
+
+      fakeNow = new Date('2030-06-01T12:00:00.000Z');
+      const returned = await http
+        .post(`/loans/${loan.body.id}/return`)
+        .expect(200);
+      expect(returned.body.returnedAt).toBe('2030-06-01T12:00:00.000Z');
+    });
+  });
+
+  describe('overdue loans', () => {
+    const DAY_MS = 86_400_000;
+
+    async function borrow(memberId: string) {
+      const res = await http
+        .post('/loans')
+        .send({ bookId: await createBook(), memberId })
+        .expect(201);
+      return res.body as { id: string; bookId: string; dueAt: string };
+    }
+
+    async function listOverdue(query = '') {
+      const res = await http.get(`/loans/overdue${query}`).expect(200);
+      return res.body as {
+        items: { id: string; status: string }[];
+        total: number;
+        page: number;
+        limit: number;
+      };
+    }
+
+    const ids = (body: { items: { id: string }[] }) =>
+      body.items.map((item) => item.id);
+
+    // Go around the API to set values it cannot produce, like setLoanedAt.
+    const setDueAt = (loanId: string, dueAt: Date) =>
+      app
+        .get(DataSource)
+        .query('UPDATE loans SET due_at = $1 WHERE id = $2', [dueAt, loanId]);
+
+    it('routes /loans/overdue to the overdue list, not to GET /loans/:id', async () => {
+      expect(await listOverdue()).toEqual({
+        items: [],
+        total: 0,
+        page: 1,
+        limit: 20,
+      });
+    });
+
+    it('still returns 400 for an invalid loan id', async () => {
+      await http.get('/loans/not-a-uuid').expect(400);
+    });
+
+    it('lists an overdue loan with its member and book', async () => {
+      const memberId = await createMember();
+      fakeNow = new Date('2026-11-20T09:30:00.000Z');
+      const loan = await borrow(memberId);
+
+      fakeNow = new Date('2026-12-10T00:00:00.000Z');
+      expect(await listOverdue()).toEqual({
+        items: [
+          {
+            id: loan.id,
+            loanedAt: '2026-11-20T09:30:00.000Z',
+            dueAt: '2026-12-04T09:30:00.000Z',
+            returnedAt: null,
+            status: 'overdue',
+            book: {
+              id: loan.bookId,
+              title: 'Test book',
+              author: 'Test author',
+            },
+            member: { id: memberId, name: 'Reader' },
+          },
+        ],
+        total: 1,
+        page: 1,
+        limit: 20,
+      });
+    });
+
+    it('does not list a loan at its due moment, and lists it one second later', async () => {
+      const loan = await borrow(await createMember());
+      const dueAt = new Date(loan.dueAt);
+
+      fakeNow = dueAt;
+      expect((await listOverdue()).total).toBe(0);
+
+      fakeNow = new Date(dueAt.getTime() + 1000);
+      const after = await listOverdue();
+      expect(ids(after)).toEqual([loan.id]);
+      expect(after.items[0].status).toBe('overdue');
+    });
+
+    it('does not list a loan returned after its due date', async () => {
+      const loan = await borrow(await createMember());
+      const dueAt = new Date(loan.dueAt);
+
+      fakeNow = new Date(dueAt.getTime() + DAY_MS);
+      const returned = await http.post(`/loans/${loan.id}/return`).expect(200);
+      expect(new Date(returned.body.returnedAt).getTime()).toBeGreaterThan(
+        dueAt.getTime(),
+      );
+
+      expect(await listOverdue()).toMatchObject({ items: [], total: 0 });
+    });
+
+    it('lists overdue loans of every member', async () => {
+      const first = await borrow(await createMember('first@example.com'));
+      const second = await borrow(await createMember('second@example.com'));
+
+      fakeNow = new Date(Date.now() + 15 * DAY_MS);
+      const body = await listOverdue();
+      expect(ids(body).sort()).toEqual([first.id, second.id].sort());
+      expect(body.total).toBe(2);
+    });
+
+    it('paginates overdue loans, longest overdue first', async () => {
+      const memberId = await createMember();
+      const start = new Date('2026-01-01T00:00:00.000Z').getTime();
+      fakeNow = new Date(start);
+      const first = await borrow(memberId);
+      fakeNow = new Date(start + DAY_MS);
+      const second = await borrow(memberId);
+      fakeNow = new Date(start + 2 * DAY_MS);
+      const third = await borrow(memberId);
+      // Borrowed last but due first, so due-date order differs from both
+      // loan-date order and insertion order.
+      await setDueAt(third.id, new Date(start + 3 * DAY_MS));
+
+      fakeNow = new Date(start + 30 * DAY_MS);
+      const page1 = await listOverdue('?limit=2');
+      expect(ids(page1)).toEqual([third.id, first.id]);
+      expect(page1.total).toBe(3);
+
+      const page2 = await listOverdue('?limit=2&page=2');
+      expect(ids(page2)).toEqual([second.id]);
+      expect(page2).toMatchObject({ total: 3, page: 2, limit: 2 });
+    });
+
+    it('orders loans with the same due date by id', async () => {
+      // Six loans, so two members: each can hold MAX_ACTIVE_LOANS (3).
+      const memberIds = [
+        await createMember('first@example.com'),
+        await createMember('second@example.com'),
+      ];
+      fakeNow = new Date('2026-01-01T00:00:00.000Z');
+      const loans: { id: string }[] = [];
+      for (const memberId of memberIds) {
+        for (let i = 0; i < MAX_ACTIVE_LOANS; i++) {
+          loans.push(await borrow(memberId));
+        }
+      }
+
+      // Catches a reversed tie-break. A missing one can't be caught reliably
+      // here: PostgreSQL may return the rows in id order anyway.
+      // Postgres compares uuids byte-wise, same as lowercase hex strings.
+      const expected = loans.map((loan) => loan.id).sort();
+
+      fakeNow = new Date('2026-02-01T00:00:00.000Z');
+      expect(ids(await listOverdue())).toEqual(expected);
+    });
+
+    it('rejects invalid pagination and unknown query parameters with 400', async () => {
+      for (const query of ['?limit=0', '?page=0', '?status=overdue']) {
+        await http.get(`/loans/overdue${query}`).expect(400);
+      }
+    });
   });
 
   describe('member loans', () => {
@@ -219,8 +402,8 @@ describe('Library API (e2e)', () => {
       };
     }
 
-    // Goes around the API: borrow still uses new Date() until T-035, so
-    // fixed loaned_at values can only be set directly in the database.
+    // Goes around the API: changes only loaned_at, leaving due_at as the
+    // API set it, which is all the ordering tests below depend on.
     const setLoanedAt = (loanId: string, loanedAt: string) =>
       app
         .get(DataSource)
