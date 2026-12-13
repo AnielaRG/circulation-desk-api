@@ -14,6 +14,9 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
   - a book can be on loan to only one member at a time
   - a member can have at most 3 active loans
   - the due date is 14 days after the loan
+- Loan lists:
+  - a member's loans, paginated, newest first, filterable by status (current, overdue, returned)
+  - all overdue loans with book and member, longest overdue first, paginated
 - Input validation with `class-validator` (400), clear 404 and 409 errors
 - OpenAPI docs at `/docs`
 
@@ -22,6 +25,8 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
 - **Borrowing runs in a transaction with row locks** (`SELECT … FOR UPDATE` on the book and the member), so two parallel requests cannot both pass the checks.
 - **A partial unique index** (`loans (book_id) WHERE returned_at IS NULL`) guarantees in the database that a book has at most one active loan. The service maps a violation to 409.
 - **Business rules are pure functions** (`loan-rules.ts`), so they are unit tested without a database.
+- **Loan status is computed, not stored.** It comes from `due_at` and `returned_at`. The SQL filter (`statusFilter` in `loans.service.ts`) and the pure `getLoanStatus` in `loan-rules.ts` use the same rule, so a list never disagrees with the status it shows.
+- **Time comes from an injected `Clock`**, so e2e tests can replace it and set the current time.
 - **Migrations are written in SQL** and run on application start.
 - Locks are always taken in the same order, book first and then member, to avoid deadlocks.
 
