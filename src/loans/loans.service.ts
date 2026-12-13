@@ -14,7 +14,7 @@ import {
 } from 'typeorm';
 import { Book } from '../books/book.entity.js';
 import { Clock } from '../common/clock.js';
-import { Paginated } from '../common/pagination.dto.js';
+import { Paginated, PaginationQueryDto } from '../common/pagination.dto.js';
 import {
   isPostgresError,
   UNIQUE_VIOLATION,
@@ -37,6 +37,27 @@ export interface MemberLoan {
   returnedAt: Date | null;
   status: LoanStatus;
   book: { id: string; title: string; author: string };
+}
+
+export type OverdueLoan = MemberLoan & {
+  member: { id: string; name: string };
+};
+
+/** Maps a loan loaded with its book to the shape both loan lists return. */
+function toLoanView(loan: Loan, now: Date): MemberLoan {
+  // `loan.book!` is safe: the relation is always loaded and book_id is NOT NULL.
+  return {
+    id: loan.id,
+    loanedAt: loan.loanedAt,
+    dueAt: loan.dueAt,
+    returnedAt: loan.returnedAt,
+    status: getLoanStatus(loan, now),
+    book: {
+      id: loan.bookId,
+      title: loan.book!.title,
+      author: loan.book!.author,
+    },
+  };
 }
 
 /** The SQL counterpart of getLoanStatus; `now` is a bound parameter. */
@@ -115,7 +136,7 @@ export class LoansService {
         throw new ConflictException(rejection);
       }
 
-      const loanedAt = new Date();
+      const loanedAt = this.clock.now();
       const loan = manager.create(Loan, {
         bookId,
         memberId,
@@ -139,7 +160,7 @@ export class LoansService {
       if (loan.returnedAt) {
         throw new ConflictException('Loan has already been returned');
       }
-      loan.returnedAt = new Date();
+      loan.returnedAt = this.clock.now();
       return manager.save(loan);
     });
   }
@@ -168,18 +189,32 @@ export class LoansService {
         take: limit,
       });
 
-    // `loan.book!` is safe: the relation is always loaded and book_id is NOT NULL.
+    const items = loans.map((loan) => toLoanView(loan, now));
+    return { items, total, page, limit };
+  }
+
+  async findOverdue({
+    page,
+    limit,
+  }: PaginationQueryDto): Promise<Paginated<OverdueLoan>> {
+    // Read the clock once: the filter and the status of every row use
+    // the same instant.
+    const now = this.clock.now();
+    const [loans, total] = await this.dataSource
+      .getRepository(Loan)
+      .findAndCount({
+        where: statusFilter('overdue', now),
+        relations: { book: true, member: true },
+        // Longest overdue first; id keeps the order stable across pages.
+        order: { dueAt: 'ASC', id: 'ASC' },
+        skip: (page - 1) * limit,
+        take: limit,
+      });
+
+    // `loan.member!` is safe: the relation is always loaded and member_id is NOT NULL.
     const items = loans.map((loan) => ({
-      id: loan.id,
-      loanedAt: loan.loanedAt,
-      dueAt: loan.dueAt,
-      returnedAt: loan.returnedAt,
-      status: getLoanStatus(loan, now),
-      book: {
-        id: loan.bookId,
-        title: loan.book!.title,
-        author: loan.book!.author,
-      },
+      ...toLoanView(loan, now),
+      member: { id: loan.memberId, name: loan.member!.name },
     }));
     return { items, total, page, limit };
   }
