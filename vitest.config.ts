@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     globals: true,
     root: './',
-    include: ['**/*.spec.ts'],
+    // .claude/hooks is named because a leading dot can hide it from **.
+    include: ['**/*.spec.ts', '.claude/hooks/*.spec.ts'],
   },
 });
