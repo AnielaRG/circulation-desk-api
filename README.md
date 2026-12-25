@@ -164,7 +164,11 @@ before the maintainer reviews it last and commits. Changes to the database
 schema and the HTTP contract are decided by the maintainer, not by an agent.
 
 Review agents hold read-only tool access, enforced in their definitions rather
-than requested in prose.
+than requested in prose. A `PreToolUse` hook (`.claude/hooks/block-actions.mjs`)
+stops agents from committing, pushing, changing files through the shell or
+deleting the database volumes, and asks before edits to migrations, entity files
+and dependencies. A second hook records every tool call in a local, uncommitted
+audit log. Both are tested by `npm test`.
 
 ## Next steps
 

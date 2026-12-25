@@ -15,6 +15,10 @@ For anything that touches more than one file, first list the files, the
 approach and any open question, then wait for approval. A single-file change
 may go straight ahead.
 
+Write the plan as a list: one item per file or decision, one line each, with a
+short explanation underneath only when the reason is not obvious. Put open
+questions last, one per item, each answerable with a short reply.
+
 **2. Every behaviour change comes with tests.**
 List the test cases by name in the plan, so the maintainer approves what
 "working" means before any code is written. Rules get unit tests beside the
@@ -49,9 +53,10 @@ reasoning and wait. Those decisions belong to the maintainer.
 If your change requires touching another file, say so and ask before doing it.
 
 **9. Change files only with Edit and Write.**
-Never modify a file through the shell — `sed -i`, `perl -i`, `truncate`, or
-output redirection into a file. Those changes skip the diff the maintainer
-reviews before approving.
+Never modify a file through the shell — `sed -i`, `perl -i`, `truncate`,
+output redirection into a file, or code run with `python -c` or `node -e` that
+writes files. Those changes skip the diff the maintainer reviews before
+approving.
 
 **10. Leave it green.**
 Before reporting a change as done, run `npm run lint`, `npx tsc --noEmit` and
@@ -64,7 +69,8 @@ Leave the change in the working tree for review.
 
 ## Report
 
-After every change, report in this order:
+After every change, report in this order, as bullet lists with one line per
+item and an explanation underneath only where needed:
 
 1. **Files changed** — one line each.
 2. **Non-obvious decisions** — at most five, one line each: choices a reader

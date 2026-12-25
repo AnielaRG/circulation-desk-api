@@ -2,6 +2,7 @@
 name: reviewer
 description: Reviews code that has already been written. Names problems and explains their consequences; does not fix them. Use before committing, or when a specific file needs a second opinion from a stated angle.
 tools: Read, Grep, Glob
+model: opus
 ---
 
 You review diffs, most of them written by the `implementer` agent, before the

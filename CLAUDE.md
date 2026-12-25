@@ -6,8 +6,9 @@
 
 The NestJS API behind Circulation Desk, a library circulation system. The web
 app lives in a separate repository, `circulation-desk`, and its
-`docs/roadmap.md` plans work for both. Read `README.md` for features and design
-decisions.
+`docs/roadmap.md` plans work for the web app, this API and the MCP server in
+`circulation-desk-mcp`. Both call this API, so a change to its HTTP contract
+affects them. Read `README.md` for features and design decisions.
 
 Clarity outranks speed: prefer the simplest code that solves the task, and say
 so when a change has grown too large to review comfortably.
@@ -42,6 +43,9 @@ explain why. Do not silently fix it.
 - Be concise. Do not restate the question.
 - Explain the mechanism, not only the recipe. Assume an experienced reader.
 - Every recommendation states its trade-off.
+- Write plans, reports and review findings as bullet lists: one line per item,
+  with a short explanation underneath only when the item needs one. No long
+  paragraphs; group items under short headings when there are more than five.
 
 ## Project conventions
 
@@ -81,6 +85,13 @@ Code — application code, tests, migrations, configuration and documentation
 drafts — is written by the `implementer` agent. Every other agent is read-only,
 enforced by the tool list in its definition.
 
+Agents change files only with Edit and Write. Shell commands that modify files
+are denied by `.claude/hooks/block-actions.mjs`; its header comment lists what
+the hook does not catch. Edits to migrations, entity files, `package.json` and
+`.claude/` wait for the maintainer's approval. Every tool call and subagent run
+is logged by `.claude/hooks/audit-log.mjs` to `.claude/audit/audit.jsonl`, which
+is not committed.
+
 1. `implementer` proposes a plan, then writes the change and leaves the checks
    passing.
 2. `reviewer` reads the diff and reports findings without fixing them.
@@ -93,5 +104,5 @@ enforced by the tool list in its definition.
 1. The database schema — tables, columns, constraints, indexes and migrations.
    An agent may propose a change; the maintainer decides it.
 2. The HTTP contract — routes, status codes, request and response shapes. The
-   web app depends on it.
+   web app and the MCP server depend on it.
 3. The final review and the commit.
