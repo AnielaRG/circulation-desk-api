@@ -21,6 +21,7 @@ import {
   UNIQUE_VIOLATION,
 } from '../common/postgres-errors.js';
 import { Copy } from '../copies/copy.entity.js';
+import { freeCopyCondition } from '../copies/free-copy.js';
 import { Member } from '../members/member.entity.js';
 import { getBorrowConflictMessage } from './borrow-conflict.js';
 import { CreateLoanDto } from './dto/create-loan.dto.js';
@@ -172,12 +173,7 @@ export class LoansService {
       const freeCopy = await manager
         .createQueryBuilder(Copy, 'copy')
         .where('copy.bookId = :bookId', { bookId })
-        .andWhere(
-          `NOT EXISTS (
-            SELECT 1 FROM loans
-            WHERE loans.copy_id = copy.id AND loans.returned_at IS NULL
-          )`,
-        )
+        .andWhere(freeCopyCondition('copy'))
         .orderBy('copy.inventoryNumber', 'ASC')
         .getOne();
       const memberHasBook = await manager.exists(Loan, {
