@@ -10,7 +10,7 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
 
 - Books: create (with its first copy), list with pagination, get, update, delete (with its copies; blocked when the book has loan history)
 - Copies: add a copy to a book, list a book's copies with the active loan of each (paginated)
-- Members: create, get
+- Members: create, get (each member has a library card number)
 - Loans: borrow and return a book
   - a book is a title with one or more copies; a member borrows a book and the API picks a free copy
   - a copy can be on loan to only one member at a time
@@ -28,6 +28,7 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
 - **Borrowing runs in a transaction with row locks** (`SELECT … FOR UPDATE` on the book and the member), so two parallel requests cannot both pass the checks or pick the same copy. The lock on the book is what serialises the choice of a free copy, so anything that removes a copy or takes it out of use must lock the book row first.
 - **Two partial unique indexes** guarantee in the database that a copy has at most one active loan (`loans (copy_id) WHERE returned_at IS NULL`) and that a member holds at most one copy of a book (`loans (member_id, book_id) WHERE returned_at IS NULL`). The service maps a violation to 409 by the name of the violated constraint.
 - **A copy has an inventory number** (`C-000042`) given by the database from a sequence. Parallel adds get different numbers, and a rolled-back insert leaves a gap, because a sequence does not give numbers back. A loan's copy must belong to the loan's book (a composite foreign key).
+- **A member has a library card number** (`M-000042`) given by the database from a sequence, unique and never changed. It tells two members apart without showing the email address. Numbers are given in order, so they can be guessed: a card number is a label, never proof of who someone is. `POST /members` maps a conflict by the name of the constraint, so only a duplicate email is a 409. See [ADR 0002](docs/adr/0002-library-card-number.md).
 - **Business rules are pure functions** (`loan-rules.ts`), so they are unit tested without a database.
 - **Loan status is computed, not stored.** It comes from `due_at` and `returned_at`. The SQL filter (`statusFilter` in `loans.service.ts`) and the pure `getLoanStatus` in `loan-rules.ts` use the same rule, so a list never disagrees with the status it shows.
 - **Time comes from an injected `Clock`**, so e2e tests can replace it and set the current time.
@@ -42,6 +43,7 @@ Choices with a real alternative are recorded in [`docs/adr/`](docs/adr/).
 
 - Node.js 22
 - Docker Desktop (running)
+- PostgreSQL with the `unaccent` extension (contrib; included in the Docker image). A migration runs `CREATE EXTENSION IF NOT EXISTS unaccent`, so the database user needs the right to create it (the database owner is enough, because the extension is trusted). On a managed database, check that it is allowed.
 
 ### First-time setup
 

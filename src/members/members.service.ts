@@ -6,11 +6,14 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
+  getConstraintName,
   isPostgresError,
   UNIQUE_VIOLATION,
 } from '../common/postgres-errors.js';
 import { CreateMemberDto } from './dto/create-member.dto.js';
 import { Member } from './member.entity.js';
+
+const MEMBERS_EMAIL_UNIQUE = 'members_email_key';
 
 @Injectable()
 export class MembersService {
@@ -22,7 +25,10 @@ export class MembersService {
     try {
       return await this.members.save(this.members.create(dto));
     } catch (error) {
-      if (isPostgresError(error, UNIQUE_VIOLATION)) {
+      if (
+        isPostgresError(error, UNIQUE_VIOLATION) &&
+        getConstraintName(error) === MEMBERS_EMAIL_UNIQUE
+      ) {
         throw new ConflictException(
           `A member with email ${dto.email} already exists`,
         );

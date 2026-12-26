@@ -80,6 +80,103 @@ describe('Library API (e2e)', () => {
   // The sequence is not reset by TRUNCATE, so only the format is known.
   const INVENTORY_NUMBER = /^C-\d{6}$/;
 
+  describe('members', () => {
+    // The sequence is not reset by TRUNCATE, so only the format is known.
+    const CARD_NUMBER = /^M-\d{6}$/;
+
+    it('gives a new member a card number', async () => {
+      const res = await http
+        .post('/members')
+        .send({ name: 'Reader', email: 'reader@example.com' })
+        .expect(201);
+      expect(res.body.cardNumber).toMatch(CARD_NUMBER);
+    });
+
+    it('returns the card number when getting a member', async () => {
+      const created = await http
+        .post('/members')
+        .send({ name: 'Reader', email: 'reader@example.com' })
+        .expect(201);
+      const res = await http.get(`/members/${created.body.id}`).expect(200);
+      expect(res.body.cardNumber).toBe(created.body.cardNumber);
+    });
+
+    it('gives parallel creates different card numbers', async () => {
+      const results = await Promise.all(
+        [1, 2, 3, 4, 5].map((i) =>
+          http
+            .post('/members')
+            .send({ name: 'Reader', email: `reader${i}@example.com` })
+            .expect(201),
+        ),
+      );
+      const numbers = results.map((res) => res.body.cardNumber);
+      expect(new Set(numbers).size).toBe(5);
+    });
+
+    it('returns 409 for a duplicate email', async () => {
+      await createMember('reader@example.com');
+      const res = await http
+        .post('/members')
+        .send({ name: 'Other', email: 'reader@example.com' })
+        .expect(409);
+      expect(res.body.message).toBe(
+        'A member with email reader@example.com already exists',
+      );
+    });
+
+    it('does not report a card number clash as a duplicate email', async () => {
+      const db = app.get(DataSource);
+      const created = await http
+        .post('/members')
+        .send({ name: 'Reader', email: 'reader@example.com' })
+        .expect(201);
+      const taken = Number(String(created.body.cardNumber).slice(2));
+      try {
+        // The next number given is the one the first member already has.
+        await db.query('SELECT setval($1, $2, false)', [
+          'member_card_seq',
+          taken,
+        ]);
+        await http
+          .post('/members')
+          .send({ name: 'Other', email: 'other@example.com' })
+          .expect(500);
+      } finally {
+        // The failed insert took `taken` again, so the next one is free.
+        await db.query('SELECT setval($1, $2)', ['member_card_seq', taken]);
+      }
+    });
+
+    describe('database guarantees', () => {
+      it('rejects a second member with the same card number', async () => {
+        const created = await http
+          .post('/members')
+          .send({ name: 'Reader', email: 'reader@example.com' })
+          .expect(201);
+        await expect(
+          app
+            .get(DataSource)
+            .query(
+              'INSERT INTO members (name, email, card_number) VALUES ($1, $2, $3)',
+              ['Other', 'other@example.com', created.body.cardNumber],
+            ),
+        ).rejects.toThrow(/members_card_number_key/);
+      });
+
+      it('rejects a member without a card number', async () => {
+        await expect(
+          app
+            .get(DataSource)
+            .query(
+              'INSERT INTO members (name, email, card_number) VALUES ($1, $2, NULL)',
+              ['Reader', 'reader@example.com'],
+            ),
+        ).rejects.toThrow(/card_number/);
+      });
+    });
+  });
+
   describe('books', () => {
     it('creates a book and returns it in the list', async () => {
       const id = await createBook();
