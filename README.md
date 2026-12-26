@@ -8,7 +8,7 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
 
 ## Features
 
-- Books: create (with its first copy), list with pagination, get, update, delete (with its copies; blocked when the book has loan history)
+- Books: create (with its first copy), list with pagination, get (the list and `GET /books/:id` show `availableCopies` and `totalCopies`), update, delete (with its copies; blocked when the book has loan history)
 - Copies: add a copy to a book, list a book's copies with the active loan of each (paginated)
 - Members: create, get (each member has a library card number), search by name (paginated)
   - `GET /members?search=&page=&limit=` returns `{ id, name, cardNumber }` per member, never the email address, ordered by name and then card number
@@ -36,6 +36,7 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
 - **A member has a library card number** (`M-000042`) given by the database from a sequence, unique and never changed. It tells two members apart without showing the email address. Numbers are given in order, so they can be guessed: a card number is a label, never proof of who someone is. `POST /members` maps a conflict by the name of the constraint, so only a duplicate email is a 409. See [ADR 0002](docs/adr/0002-library-card-number.md).
 - **Business rules are pure functions** (`loan-rules.ts`), so they are unit tested without a database.
 - **Loan status is computed, not stored.** It comes from `due_at` and `returned_at`. The SQL filter (`statusFilter` in `loans.service.ts`) and the pure `getLoanStatus` in `loan-rules.ts` use the same rule, so a list never disagrees with the status it shows.
+- **Availability is computed, not stored.** A copy is free when it has no active loan, and an overdue loan is still active. One SQL condition (`freeCopyCondition` in `copies/free-copy.ts`) is used by the book counts and by the choice of a copy when borrowing, so both follow the same rule. The counts are read without a lock, so they can be out of date by the time someone borrows; borrowing checks again under the lock and decides. The list counts the copies of its page in one grouped query. A free copy does not mean every member can borrow it: a member who already has the book, or has reached the loan limit, is still refused. `GET /books/:id/copies` finds the active loan with its own join, because it returns the loan; an e2e test keeps the two in step.
 - **Time comes from an injected `Clock`**, so e2e tests can replace it and set the current time.
 - **Migrations are written in SQL** and run on application start.
 - Locks are always taken in the same order, book first and then member, to avoid deadlocks.

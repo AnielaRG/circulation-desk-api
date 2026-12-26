@@ -14,9 +14,20 @@ import {
   UNIQUE_VIOLATION,
 } from '../common/postgres-errors.js';
 import { Copy } from '../copies/copy.entity.js';
+import { freeCopyCondition } from '../copies/free-copy.js';
 import { Book } from './book.entity.js';
 import { CreateBookDto } from './dto/create-book.dto.js';
 import { UpdateBookDto } from './dto/update-book.dto.js';
+
+/** The two numbers GET /books and GET /books/:id add to a book. */
+interface CopyCounts {
+  availableCopies: number;
+  totalCopies: number;
+}
+
+export type BookWithCopies = Book & CopyCounts;
+
+const NO_COPIES: CopyCounts = { availableCopies: 0, totalCopies: 0 };
 
 // The name PostgreSQL gave the unique constraint on books.isbn.
 const BOOKS_ISBN_CONSTRAINT = 'books_isbn_key';
@@ -50,16 +61,29 @@ export class BooksService {
     }
   }
 
-  async findAll({ page, limit }: PaginationQueryDto): Promise<Paginated<Book>> {
-    const [items, total] = await this.books.findAndCount({
+  async findAll({
+    page,
+    limit,
+  }: PaginationQueryDto): Promise<Paginated<BookWithCopies>> {
+    const [books, total] = await this.books.findAndCount({
       order: { title: 'ASC' },
       skip: (page - 1) * limit,
       take: limit,
     });
+    const counts = await this.countCopies(books.map((book) => book.id));
+    const items = books.map((book) =>
+      Object.assign(book, counts.get(book.id) ?? NO_COPIES),
+    );
     return { items, total, page, limit };
   }
 
-  async findOne(id: string): Promise<Book> {
+  async findOne(id: string): Promise<BookWithCopies> {
+    const book = await this.findBook(id);
+    const counts = await this.countCopies([id]);
+    return Object.assign(book, counts.get(id) ?? NO_COPIES);
+  }
+
+  private async findBook(id: string): Promise<Book> {
     const book = await this.books.findOneBy({ id });
 
     if (!book) {
@@ -69,8 +93,34 @@ export class BooksService {
     return book;
   }
 
+  /** One grouped query for the given books; a book without copies has no row. */
+  private async countCopies(
+    bookIds: string[],
+  ): Promise<Map<string, CopyCounts>> {
+    if (bookIds.length === 0) {
+      return new Map();
+    }
+    const rows = await this.books.manager
+      .createQueryBuilder(Copy, 'copy')
+      .select('copy.bookId', 'bookId')
+      .addSelect('count(*)::int', 'totalCopies')
+      .addSelect(
+        `count(*) FILTER (WHERE ${freeCopyCondition('copy')})::int`,
+        'availableCopies',
+      )
+      .where('copy.bookId IN (:...bookIds)', { bookIds })
+      .groupBy('copy.bookId')
+      .getRawMany<CopyCounts & { bookId: string }>();
+    return new Map(
+      rows.map(({ bookId, availableCopies, totalCopies }) => [
+        bookId,
+        { availableCopies, totalCopies },
+      ]),
+    );
+  }
+
   async update(id: string, dto: UpdateBookDto): Promise<Book> {
-    const book = await this.findOne(id);
+    const book = await this.findBook(id);
     try {
       return await this.books.save(this.books.merge(book, dto));
     } catch (error) {
@@ -84,7 +134,7 @@ export class BooksService {
   }
 
   async remove(id: string): Promise<void> {
-    const book = await this.findOne(id);
+    const book = await this.findBook(id);
     try {
       await this.books.remove(book);
     } catch (error) {

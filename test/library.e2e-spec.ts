@@ -408,6 +408,177 @@ describe('Library API (e2e)', () => {
       await http.delete(`/books/${bookId}`).expect(204);
       expect(await copiesOf(bookId)).toEqual([]);
     });
+
+    describe('copy counts', () => {
+      async function countsOf(bookId: string) {
+        const res = await http.get(`/books/${bookId}`).expect(200);
+        return {
+          availableCopies: res.body.availableCopies,
+          totalCopies: res.body.totalCopies,
+        };
+      }
+
+      async function borrow(bookId: string, email: string) {
+        const res = await http
+          .post('/loans')
+          .send({ bookId, memberId: await createMember(email) })
+          .expect(201);
+        return res.body;
+      }
+
+      it('shows one available and one total copy for a new book', async () => {
+        const bookId = await createBook();
+        expect(await countsOf(bookId)).toEqual({
+          availableCopies: 1,
+          totalCopies: 1,
+        });
+      });
+
+      it('does not count a copy on loan as available', async () => {
+        const bookId = await createBook();
+        await addCopy(bookId);
+        await borrow(bookId, 'a@example.com');
+        expect(await countsOf(bookId)).toEqual({
+          availableCopies: 1,
+          totalCopies: 2,
+        });
+      });
+
+      it('counts a copy with an overdue loan as not available', async () => {
+        const bookId = await createBook();
+        fakeNow = new Date('2026-01-01T10:00:00.000Z');
+        await borrow(bookId, 'a@example.com');
+        fakeNow = null;
+        expect(await countsOf(bookId)).toEqual({
+          availableCopies: 0,
+          totalCopies: 1,
+        });
+      });
+
+      it('counts a copy as available again after its loan is returned', async () => {
+        const bookId = await createBook();
+        const loan = await borrow(bookId, 'a@example.com');
+        await http.post(`/loans/${loan.id}/return`).expect(200);
+        expect(await countsOf(bookId)).toEqual({
+          availableCopies: 1,
+          totalCopies: 1,
+        });
+      });
+
+      it('counts only the copies of its own book', async () => {
+        const bookId = await createBook();
+        const otherId = await createBook();
+        await addCopy(bookId);
+        await borrow(otherId, 'a@example.com');
+        expect(await countsOf(bookId)).toEqual({
+          availableCopies: 2,
+          totalCopies: 2,
+        });
+        expect(await countsOf(otherId)).toEqual({
+          availableCopies: 0,
+          totalCopies: 1,
+        });
+      });
+
+      it('returns 0 and 0 for a book without copies', async () => {
+        const bookId = await createBook();
+        await app
+          .get(DataSource)
+          .query('DELETE FROM copies WHERE book_id = $1', [bookId]);
+        expect(await countsOf(bookId)).toEqual({
+          availableCopies: 0,
+          totalCopies: 0,
+        });
+        const list = await http.get('/books').expect(200);
+        expect(list.body.items[0]).toMatchObject({
+          availableCopies: 0,
+          totalCopies: 0,
+        });
+      });
+
+      it('shows the counts of each book in the list, with total, page and order unchanged', async () => {
+        const ids: string[] = [];
+        for (const [index, title] of ['Cedar', 'Alder', 'Birch'].entries()) {
+          const res = await http
+            .post('/books')
+            .send({ isbn: `978000000100${index}`, title, author: 'Author' })
+            .expect(201);
+          ids.push(res.body.id);
+        }
+        const [cedar, alder, birch] = ids;
+        await addCopy(alder);
+        await addCopy(alder);
+        await borrow(alder, 'a@example.com');
+        await borrow(birch, 'b@example.com');
+        await app
+          .get(DataSource)
+          .query('DELETE FROM copies WHERE book_id = $1', [cedar]);
+
+        const res = await http.get('/books').expect(200);
+        expect(res.body).toMatchObject({ total: 3, page: 1, limit: 20 });
+        expect(
+          res.body.items.map(
+            (item: {
+              id: string;
+              availableCopies: number;
+              totalCopies: number;
+            }) => [item.id, item.availableCopies, item.totalCopies],
+          ),
+        ).toEqual([
+          [alder, 2, 3],
+          [birch, 0, 1],
+          [cedar, 0, 0],
+        ]);
+
+        const page2 = await http.get('/books?limit=1&page=2').expect(200);
+        expect(page2.body).toMatchObject({ total: 3, page: 2, limit: 1 });
+        expect(page2.body.items).toHaveLength(1);
+        expect(page2.body.items[0]).toMatchObject({
+          id: birch,
+          availableCopies: 0,
+          totalCopies: 1,
+        });
+      });
+
+      it('agrees with the copy list and with borrowing', async () => {
+        const bookId = await createBook();
+        await addCopy(bookId);
+        await borrow(bookId, 'a@example.com');
+
+        const copies = await http.get(`/books/${bookId}/copies`).expect(200);
+        const free = copies.body.items.filter(
+          (copy: { loan: unknown }) => copy.loan === null,
+        );
+        expect((await countsOf(bookId)).availableCopies).toBe(free.length);
+
+        await borrow(bookId, 'b@example.com');
+        expect(await countsOf(bookId)).toEqual({
+          availableCopies: 0,
+          totalCopies: 2,
+        });
+        await http
+          .post('/loans')
+          .send({ bookId, memberId: await createMember('c@example.com') })
+          .expect(409);
+      });
+
+      it('does not add counts to the POST and PATCH responses', async () => {
+        const created = await http
+          .post('/books')
+          .send({ isbn: '9780000002001', title: 'Elm', author: 'Author' })
+          .expect(201);
+        expect(created.body).not.toHaveProperty('availableCopies');
+        expect(created.body).not.toHaveProperty('totalCopies');
+
+        const updated = await http
+          .patch(`/books/${created.body.id}`)
+          .send({ title: 'Elm, revised' })
+          .expect(200);
+        expect(updated.body.title).toBe('Elm, revised');
+        expect(updated.body).not.toHaveProperty('availableCopies');
+        expect(updated.body).not.toHaveProperty('totalCopies');
+      });
+    });
   });
 
   describe('copies', () => {
