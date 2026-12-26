@@ -30,6 +30,8 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
 - **Migrations are written in SQL** and run on application start.
 - Locks are always taken in the same order, book first and then member, to avoid deadlocks.
 
+Choices with a real alternative are recorded in [`docs/adr/`](docs/adr/).
+
 ## Running locally
 
 ### Prerequisites
