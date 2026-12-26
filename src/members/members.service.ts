@@ -14,7 +14,7 @@ import {
 import { CreateMemberDto } from './dto/create-member.dto.js';
 import { FindMembersQueryDto } from './dto/find-members-query.dto.js';
 import { Member } from './member.entity.js';
-import { splitSearchWords } from './member-search.js';
+import { splitSearchWords, wordMatchSql } from '../common/search.js';
 
 const MEMBERS_EMAIL_UNIQUE = 'members_email_key';
 
@@ -55,13 +55,10 @@ export class MembersService {
       .skip((page - 1) * limit)
       .take(limit);
 
-    // strpos on the unaccented text, not LIKE: unaccent turns U+FF05 into %,
-    // which would act as a wildcard.
     splitSearchWords(search ?? '').forEach((word, i) => {
-      query.andWhere(
-        `strpos(lower(unaccent(m.name)), lower(unaccent(:word${i}))) > 0`,
-        { [`word${i}`]: word },
-      );
+      query.andWhere(wordMatchSql('m.name', `word${i}`), {
+        [`word${i}`]: word,
+      });
     });
 
     const [items, total] = await query.getManyAndCount();

@@ -409,6 +409,200 @@ describe('Library API (e2e)', () => {
       expect(await copiesOf(bookId)).toEqual([]);
     });
 
+    describe('search and sort', () => {
+      let searchIsbn = 0;
+      async function addBook(
+        title: string,
+        author = 'Some Author',
+        publishedYear?: number,
+      ): Promise<string> {
+        searchIsbn++;
+        const res = await http
+          .post('/books')
+          .send({
+            isbn: `978100${String(searchIsbn).padStart(7, '0')}`,
+            title,
+            author,
+            publishedYear,
+          })
+          .expect(201);
+        return res.body.id;
+      }
+
+      async function titlesFor(query: string): Promise<string[]> {
+        const res = await http.get(`/books${query}`).expect(200);
+        return res.body.items.map((b: { title: string }) => b.title);
+      }
+
+      it('finds a book by part of its title, and by its author', async () => {
+        await addBook('The Left Hand of Darkness', 'Ursula Le Guin');
+        await addBook('Dune', 'Frank Herbert');
+        expect(await titlesFor('?search=hand')).toEqual([
+          'The Left Hand of Darkness',
+        ]);
+        expect(await titlesFor('?search=herb')).toEqual(['Dune']);
+      });
+
+      it('finds words split between the title and the author, in any order', async () => {
+        await addBook('Dune', 'Frank Herbert');
+        await addBook('Dune Messiah', 'Someone Else');
+        expect(await titlesFor('?search=dune%20herbert')).toEqual(['Dune']);
+        expect(await titlesFor('?search=herbert%20dune')).toEqual(['Dune']);
+        expect(await titlesFor('?search=frank%20du')).toEqual(['Dune']);
+      });
+
+      it('ignores case and accents, including ł', async () => {
+        await addBook('Wiśniowy sad', 'Anton Czechow');
+        await addBook('Lalka', 'Bolesław Prus');
+        expect(await titlesFor('?search=WISNIOWY')).toEqual(['Wiśniowy sad']);
+        expect(await titlesFor('?search=boleslaw')).toEqual(['Lalka']);
+        expect(await titlesFor(`?search=${encodeURIComponent('ław')}`)).toEqual(
+          ['Lalka'],
+        );
+        expect(await titlesFor('?search=law')).toEqual(['Lalka']);
+      });
+
+      it('treats %, _, \\ and U+FF05 as plain characters', async () => {
+        await addBook('Plain Title');
+        await addBook('Fifty% Off');
+        await addBook('Snake_Case');
+        await addBook('Back\\Slash');
+        expect(await titlesFor('?search=%25')).toEqual(['Fifty% Off']);
+        expect(await titlesFor('?search=_')).toEqual(['Snake_Case']);
+        expect(await titlesFor(`?search=${encodeURIComponent('\\')}`)).toEqual([
+          'Back\\Slash',
+        ]);
+        expect(
+          await titlesFor(`?search=${encodeURIComponent('\uFF05')}`),
+        ).toEqual(['Fifty% Off']);
+        expect(await titlesFor('?search=P_ain')).toEqual([]);
+        expect(await titlesFor('?search=P%25n')).toEqual([]);
+      });
+
+      it('returns an empty page when nothing matches', async () => {
+        await addBook('Dune', 'Frank Herbert');
+        const res = await http.get('/books?search=zzz').expect(200);
+        expect(res.body).toEqual({ items: [], total: 0, page: 1, limit: 20 });
+      });
+
+      it('sorts by title, author and publishedYear, ascending and descending', async () => {
+        await addBook('B title', 'Z author', 2000);
+        await addBook('C title', 'X author', 1990);
+        await addBook('A title', 'Y author', 2010);
+        expect(await titlesFor('')).toEqual(['A title', 'B title', 'C title']);
+        expect(await titlesFor('?sort=title&order=asc')).toEqual([
+          'A title',
+          'B title',
+          'C title',
+        ]);
+        expect(await titlesFor('?sort=title&order=desc')).toEqual([
+          'C title',
+          'B title',
+          'A title',
+        ]);
+        expect(await titlesFor('?sort=author')).toEqual([
+          'C title',
+          'A title',
+          'B title',
+        ]);
+        expect(await titlesFor('?sort=author&order=desc')).toEqual([
+          'B title',
+          'A title',
+          'C title',
+        ]);
+        expect(await titlesFor('?sort=publishedYear')).toEqual([
+          'C title',
+          'B title',
+          'A title',
+        ]);
+        expect(await titlesFor('?sort=publishedYear&order=desc')).toEqual([
+          'A title',
+          'B title',
+          'C title',
+        ]);
+      });
+
+      it('puts books without a year last in both directions', async () => {
+        await addBook('No year');
+        await addBook('Old', 'Some Author', 1900);
+        await addBook('New', 'Some Author', 2000);
+        expect(await titlesFor('?sort=publishedYear&order=asc')).toEqual([
+          'Old',
+          'New',
+          'No year',
+        ]);
+        expect(await titlesFor('?sort=publishedYear&order=desc')).toEqual([
+          'New',
+          'Old',
+          'No year',
+        ]);
+      });
+
+      it('keeps a stable order across pages for books with the same title', async () => {
+        const ids = [];
+        for (let i = 0; i < 5; i++) {
+          ids.push(await addBook('Same title'));
+        }
+        const seen: string[] = [];
+        for (let page = 1; page <= 3; page++) {
+          const res = await http.get(`/books?limit=2&page=${page}`).expect(200);
+          seen.push(...res.body.items.map((b: { id: string }) => b.id));
+        }
+        expect(seen).toEqual([...ids].sort());
+      });
+
+      it('combines search, sort and pagination, with the right total and copy counts', async () => {
+        const a = await addBook('Sea of one', 'Author', 2001);
+        const b = await addBook('Sea of two', 'Author', 2003);
+        const c = await addBook('Sea of three', 'Author', 2002);
+        await addBook('Mountain', 'Author', 2004);
+        await addCopy(b);
+        await addCopy(b);
+        await http
+          .post('/loans')
+          .send({ bookId: b, memberId: await createMember() })
+          .expect(201);
+
+        const res = await http
+          .get('/books?search=sea&sort=publishedYear&order=desc&limit=2&page=1')
+          .expect(200);
+        expect(res.body).toMatchObject({ total: 3, page: 1, limit: 2 });
+        expect(
+          res.body.items.map(
+            (item: {
+              id: string;
+              availableCopies: number;
+              totalCopies: number;
+            }) => [item.id, item.availableCopies, item.totalCopies],
+          ),
+        ).toEqual([
+          [b, 2, 3],
+          [c, 1, 1],
+        ]);
+
+        const page2 = await http
+          .get('/books?search=sea&sort=publishedYear&order=desc&limit=2&page=2')
+          .expect(200);
+        expect(page2.body).toMatchObject({ total: 3, page: 2 });
+        expect(page2.body.items.map((i: { id: string }) => i.id)).toEqual([a]);
+      });
+
+      it.each([
+        ['an empty search', '?search='],
+        ['a blank search', '?search=%20%20'],
+        ['a search over 100 characters', `?search=${'a'.repeat(101)}`],
+        ['a repeated search', '?search=a&search=b'],
+        ['an unknown sort', '?sort=isbn'],
+        ['an empty sort', '?sort='],
+        ['a repeated sort', '?sort=title&sort=author'],
+        ['an unknown order', '?order=up'],
+        ['an upper case order', '?order=ASC'],
+        ['an unknown parameter', '?name=dune'],
+      ])('returns 400 for %s', async (_label, query) => {
+        await http.get(`/books${query}`).expect(400);
+      });
+    });
+
     describe('copy counts', () => {
       async function countsOf(bookId: string) {
         const res = await http.get(`/books/${bookId}`).expect(200);

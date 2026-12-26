@@ -8,7 +8,11 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
 
 ## Features
 
-- Books: create (with its first copy), list with pagination, get (the list and `GET /books/:id` show `availableCopies` and `totalCopies`), update, delete (with its copies; blocked when the book has loan history)
+- Books: create (with its first copy), search, sort and list with pagination, get (the list and `GET /books/:id` show `availableCopies` and `totalCopies`), update, delete (with its copies; blocked when the book has loan history)
+  - `GET /books?search=&sort=&order=&page=&limit=`
+  - `search` follows the rules of the member search: optional, trimmed, 1 to 100 characters, an empty, blank, too long or repeated `search` gives 400; every word must be in the title or the author, in any order; case and accents are ignored; `%`, `_` and `\` are plain characters. The ISBN is not searched.
+  - `sort` is `title` (default), `author` or `publishedYear`; `order` is `asc` (default) or `desc`; any other value, and unknown parameters, give 400
+  - ties are ordered by title ascending, then by id; books without a `publishedYear` come last in both directions
 - Copies: add a copy to a book, list a book's copies with the active loan of each (paginated)
 - Members: create, get (each member has a library card number), search by name (paginated)
   - `GET /members?search=&page=&limit=` returns `{ id, name, cardNumber }` per member, never the email address, ordered by name and then card number
