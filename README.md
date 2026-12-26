@@ -9,6 +9,7 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
 ## Features
 
 - Books: create (with its first copy), list with pagination, get, update, delete (with its copies; blocked when the book has loan history)
+- Copies: add a copy to a book, list a book's copies with the active loan of each (paginated)
 - Members: create, get
 - Loans: borrow and return a book
   - a book is a title with one or more copies; a member borrows a book and the API picks a free copy
@@ -26,7 +27,7 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
 
 - **Borrowing runs in a transaction with row locks** (`SELECT … FOR UPDATE` on the book and the member), so two parallel requests cannot both pass the checks or pick the same copy. The lock on the book is what serialises the choice of a free copy, so anything that removes a copy or takes it out of use must lock the book row first.
 - **Two partial unique indexes** guarantee in the database that a copy has at most one active loan (`loans (copy_id) WHERE returned_at IS NULL`) and that a member holds at most one copy of a book (`loans (member_id, book_id) WHERE returned_at IS NULL`). The service maps a violation to 409 by the name of the violated constraint.
-- **A copy has an inventory number** (`C-000042`) given by the database from a sequence. A loan's copy must belong to the loan's book (a composite foreign key).
+- **A copy has an inventory number** (`C-000042`) given by the database from a sequence. Parallel adds get different numbers, and a rolled-back insert leaves a gap, because a sequence does not give numbers back. A loan's copy must belong to the loan's book (a composite foreign key).
 - **Business rules are pure functions** (`loan-rules.ts`), so they are unit tested without a database.
 - **Loan status is computed, not stored.** It comes from `due_at` and `returned_at`. The SQL filter (`statusFilter` in `loans.service.ts`) and the pure `getLoanStatus` in `loan-rules.ts` use the same rule, so a list never disagrees with the status it shows.
 - **Time comes from an injected `Clock`**, so e2e tests can replace it and set the current time.
