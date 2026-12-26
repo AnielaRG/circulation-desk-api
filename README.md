@@ -10,7 +10,12 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
 
 - Books: create (with its first copy), list with pagination, get, update, delete (with its copies; blocked when the book has loan history)
 - Copies: add a copy to a book, list a book's copies with the active loan of each (paginated)
-- Members: create, get (each member has a library card number)
+- Members: create, get (each member has a library card number), search by name (paginated)
+  - `GET /members?search=&page=&limit=` returns `{ id, name, cardNumber }` per member, never the email address, ordered by name and then card number
+  - `search` is optional, trimmed, 1 to 100 characters; an empty, blank, too long or repeated `search`, and unknown parameters, give 400
+  - the text is split on whitespace and every word must be in the name, in any order; case and accents are ignored (`lukasz` finds `Łukasz`)
+  - `%`, `_`, `\` and other special characters are plain characters, not wildcards
+  - the list is open until librarians sign in (T-036); so is `GET /members/:id`, which returns the email address, so the API must not be reachable from the internet before T-036
 - Loans: borrow and return a book
   - a book is a title with one or more copies; a member borrows a book and the API picks a free copy
   - a copy can be on loan to only one member at a time

@@ -50,6 +50,8 @@ export class AddMemberCardNumber1798386034000 implements MigrationInterface {
 
   // Lossy: the card numbers are gone. The unaccent extension is kept, because
   // it may have existed before this migration and something else may use it.
+  // Running `up` again can give members different numbers, so a revert is only
+  // safe before cards are issued.
   async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`ALTER TABLE members DROP COLUMN card_number`);
     await queryRunner.query(`DROP SEQUENCE member_card_seq`);
