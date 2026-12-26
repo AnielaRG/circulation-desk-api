@@ -1641,4 +1641,47 @@ describe('Library API (e2e)', () => {
       expect(ids(await listLoans(memberId))).toEqual(expected);
     });
   });
+
+  describe('page upper bound', () => {
+    const routes: [
+      string,
+      (ids: { bookId: string; memberId: string }) => string,
+    ][] = [
+      ['GET /books', () => '/books'],
+      ['GET /books/:id/copies', ({ bookId }) => `/books/${bookId}/copies`],
+      ['GET /members', () => '/members'],
+      [
+        'GET /members/:id/loans',
+        ({ memberId }) => `/members/${memberId}/loans`,
+      ],
+      ['GET /loans/overdue', () => '/loans/overdue'],
+    ];
+
+    describe.each(routes)('%s', (_name, pathFor) => {
+      let path: string;
+
+      beforeEach(async () => {
+        path = pathFor({
+          bookId: await createBook(),
+          memberId: await createMember(),
+        });
+      });
+
+      it('returns an empty page at page=1000000', async () => {
+        const res = await http.get(path).query({ page: 1000000 }).expect(200);
+        expect(res.body.items).toEqual([]);
+      });
+
+      it('rejects page=1000001 with 400', async () => {
+        await http.get(path).query({ page: 1000001 }).expect(400);
+      });
+
+      it('rejects page=99999999999999999999 with 400', async () => {
+        await http
+          .get(path)
+          .query({ page: '99999999999999999999' })
+          .expect(400);
+      });
+    });
+  });
 });
