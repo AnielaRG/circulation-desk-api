@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Paginated, PaginationQueryDto } from '../common/pagination.dto.js';
+import { Paginated } from '../common/pagination.dto.js';
 import {
   FOREIGN_KEY_VIOLATION,
   getConstraintName,
@@ -16,7 +16,12 @@ import {
 import { Copy } from '../copies/copy.entity.js';
 import { freeCopyCondition } from '../copies/free-copy.js';
 import { Book } from './book.entity.js';
+import { splitSearchWords, wordMatchSql } from '../common/search.js';
 import { CreateBookDto } from './dto/create-book.dto.js';
+import {
+  BookSortField,
+  FindBooksQueryDto,
+} from './dto/find-books-query.dto.js';
 import { UpdateBookDto } from './dto/update-book.dto.js';
 
 /** The two numbers GET /books and GET /books/:id add to a book. */
@@ -28,6 +33,13 @@ interface CopyCounts {
 export type BookWithCopies = Book & CopyCounts;
 
 const NO_COPIES: CopyCounts = { availableCopies: 0, totalCopies: 0 };
+
+// The value from the request only picks a key here; it never goes into the SQL.
+const BOOK_SORT_COLUMNS: Record<BookSortField, string> = {
+  title: 'b.title',
+  author: 'b.author',
+  publishedYear: 'b.publishedYear',
+};
 
 // The name PostgreSQL gave the unique constraint on books.isbn.
 const BOOKS_ISBN_CONSTRAINT = 'books_isbn_key';
@@ -62,14 +74,33 @@ export class BooksService {
   }
 
   async findAll({
+    search,
+    sort,
+    order,
     page,
     limit,
-  }: PaginationQueryDto): Promise<Paginated<BookWithCopies>> {
-    const [books, total] = await this.books.findAndCount({
-      order: { title: 'ASC' },
-      skip: (page - 1) * limit,
-      take: limit,
+  }: FindBooksQueryDto): Promise<Paginated<BookWithCopies>> {
+    const query = this.books
+      .createQueryBuilder('b')
+      .skip((page - 1) * limit)
+      .take(limit);
+
+    // Books without a year come last in both directions; ties by title, then id.
+    const direction = order === 'asc' ? 'ASC' : 'DESC';
+    query.orderBy(BOOK_SORT_COLUMNS[sort], direction, 'NULLS LAST');
+    if (sort !== 'title') {
+      query.addOrderBy('b.title', 'ASC');
+    }
+    query.addOrderBy('b.id', 'ASC');
+
+    // A word may be in the title or the author; ISBN is not searched.
+    splitSearchWords(search ?? '').forEach((word, i) => {
+      query.andWhere(wordMatchSql(`(b.title || ' ' || b.author)`, `word${i}`), {
+        [`word${i}`]: word,
+      });
     });
+
+    const [books, total] = await query.getManyAndCount();
     const counts = await this.countCopies(books.map((book) => book.id));
     const items = books.map((book) =>
       Object.assign(book, counts.get(book.id) ?? NO_COPIES),

@@ -11,9 +11,9 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { PaginationQueryDto } from '../common/pagination.dto.js';
 import { BooksService } from './books.service.js';
 import { CreateBookDto } from './dto/create-book.dto.js';
+import { FindBooksQueryDto } from './dto/find-books-query.dto.js';
 import { UpdateBookDto } from './dto/update-book.dto.js';
 
 @ApiTags('books')
@@ -27,7 +27,7 @@ export class BooksController {
   }
 
   @Get()
-  findAll(@Query() query: PaginationQueryDto) {
+  findAll(@Query() query: FindBooksQueryDto) {
     return this.bookService.findAll(query);
   }
 

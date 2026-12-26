@@ -1,4 +1,4 @@
-import { splitSearchWords } from './member-search.js';
+import { splitSearchWords } from './search.js';
 
 describe('splitSearchWords', () => {
   it('returns a single word as it is', () => {
