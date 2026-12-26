@@ -5,15 +5,20 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { Paginated } from '../common/pagination.dto.js';
 import {
   getConstraintName,
   isPostgresError,
   UNIQUE_VIOLATION,
 } from '../common/postgres-errors.js';
 import { CreateMemberDto } from './dto/create-member.dto.js';
+import { FindMembersQueryDto } from './dto/find-members-query.dto.js';
 import { Member } from './member.entity.js';
+import { splitSearchWords } from './member-search.js';
 
 const MEMBERS_EMAIL_UNIQUE = 'members_email_key';
+
+export type MemberSummary = Pick<Member, 'id' | 'name' | 'cardNumber'>;
 
 @Injectable()
 export class MembersService {
@@ -35,6 +40,41 @@ export class MembersService {
       }
       throw error;
     }
+  }
+
+  async findAll({
+    search,
+    page,
+    limit,
+  }: FindMembersQueryDto): Promise<Paginated<MemberSummary>> {
+    const query = this.members
+      .createQueryBuilder('m')
+      .select(['m.id', 'm.name', 'm.cardNumber'])
+      .orderBy('m.name', 'ASC')
+      .addOrderBy('m.cardNumber', 'ASC')
+      .skip((page - 1) * limit)
+      .take(limit);
+
+    // strpos on the unaccented text, not LIKE: unaccent turns U+FF05 into %,
+    // which would act as a wildcard.
+    splitSearchWords(search ?? '').forEach((word, i) => {
+      query.andWhere(
+        `strpos(lower(unaccent(m.name)), lower(unaccent(:word${i}))) > 0`,
+        { [`word${i}`]: word },
+      );
+    });
+
+    const [items, total] = await query.getManyAndCount();
+    return {
+      items: items.map(({ id, name, cardNumber }) => ({
+        id,
+        name,
+        cardNumber,
+      })),
+      total,
+      page,
+      limit,
+    };
   }
 
   async findOne(id: string): Promise<Member> {

@@ -28,7 +28,9 @@ INSERT INTO members (id, name, email) VALUES
   ('377b17e7-865f-44dd-93bd-5c246a1e2084', 'Anna Nowak', 'anna.nowak@example.com'),
   ('b17d4119-52ff-456c-a56d-b8505c5897f5', 'Jan Kowalski', 'jan.kowalski@example.com'),
   ('21ac866a-3069-4bee-9f09-5a831fc32c72', 'Maria Wiśniewska', 'maria.wisniewska@example.com'),
-  ('daa7a2af-2c08-49fb-8b6f-02d546102123', 'Piotr Zieliński', 'piotr.zielinski@example.com')
+  ('daa7a2af-2c08-49fb-8b6f-02d546102123', 'Piotr Zieliński', 'piotr.zielinski@example.com'),
+  -- Same name as the first Anna, no loans: only the card number tells them apart
+  ('a546ad94-c8ef-4942-8d4c-bf39fd90a8b2', 'Anna Nowak', 'anna.nowak2@example.com')
 ON CONFLICT (id) DO NOTHING;
 
 -- The first copy of every book that has none. Inventory numbers come from the database.

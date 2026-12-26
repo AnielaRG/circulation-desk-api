@@ -148,6 +148,175 @@ describe('Library API (e2e)', () => {
       }
     });
 
+    describe('search', () => {
+      let emailCounter = 0;
+      async function addMember(name: string) {
+        emailCounter++;
+        const res = await http
+          .post('/members')
+          .send({ name, email: `search${emailCounter}@example.com` })
+          .expect(201);
+        return res.body as { id: string; name: string; cardNumber: string };
+      }
+
+      async function namesFor(query: string): Promise<string[]> {
+        const res = await http.get(`/members${query}`).expect(200);
+        return res.body.items.map((m: { name: string }) => m.name);
+      }
+
+      it('lists all members without search', async () => {
+        await addMember('Bea');
+        await addMember('Adam');
+        const res = await http.get('/members').expect(200);
+        expect(res.body.total).toBe(2);
+        expect(res.body.page).toBe(1);
+        expect(res.body.limit).toBe(20);
+        expect(await namesFor('')).toEqual(['Adam', 'Bea']);
+      });
+
+      it('finds part of a name', async () => {
+        await addMember('Anna Nowak');
+        await addMember('Jan Kowalski');
+        expect(await namesFor('?search=kowa')).toEqual(['Jan Kowalski']);
+        expect(await namesFor('?search=now')).toEqual(['Anna Nowak']);
+      });
+
+      it('ignores case', async () => {
+        await addMember('Anna Nowak');
+        expect(await namesFor('?search=ANNA')).toEqual(['Anna Nowak']);
+        expect(await namesFor('?search=nowak')).toEqual(['Anna Nowak']);
+      });
+
+      it('ignores accents, including ł', async () => {
+        await addMember('Łukasz Wiśniewski');
+        await addMember('Jan Kowalski');
+        expect(await namesFor('?search=lukasz')).toEqual(['Łukasz Wiśniewski']);
+        expect(await namesFor('?search=wisniewski')).toEqual([
+          'Łukasz Wiśniewski',
+        ]);
+        expect(await namesFor('?search=ŁUKASZ')).toEqual(['Łukasz Wiśniewski']);
+        expect(await namesFor(`?search=${encodeURIComponent('wiśn')}`)).toEqual(
+          ['Łukasz Wiśniewski'],
+        );
+      });
+
+      it('finds words in any order', async () => {
+        await addMember('Anna Nowak');
+        expect(await namesFor('?search=nowak%20anna')).toEqual(['Anna Nowak']);
+        expect(await namesFor('?search=%20%20nowak%20%20%20anna%20')).toEqual([
+          'Anna Nowak',
+        ]);
+      });
+
+      it('finds nothing when a word is missing', async () => {
+        await addMember('Anna Nowak');
+        expect(await namesFor('?search=anna%20kowalska')).toEqual([]);
+      });
+
+      it('treats %, _, \\ and U+FF05 as plain characters', async () => {
+        await addMember('Plain Name');
+        await addMember('Fifty% Off');
+        await addMember('Snake_Case');
+        await addMember('Back\\Slash');
+        expect(await namesFor('?search=%25')).toEqual(['Fifty% Off']);
+        expect(await namesFor('?search=_')).toEqual(['Snake_Case']);
+        expect(await namesFor(`?search=${encodeURIComponent('\\')}`)).toEqual([
+          'Back\\Slash',
+        ]);
+        expect(
+          await namesFor(`?search=${encodeURIComponent('\uFF05')}`),
+        ).toEqual(['Fifty% Off']);
+        expect(await namesFor('?search=P_ain')).toEqual([]);
+        expect(await namesFor('?search=P%25n')).toEqual([]);
+      });
+
+      it('tells two members with the same name apart by card number', async () => {
+        const first = await addMember('Anna Nowak');
+        const second = await addMember('Anna Nowak');
+        const res = await http.get('/members?search=anna').expect(200);
+        expect(res.body.items).toEqual([
+          { id: first.id, name: 'Anna Nowak', cardNumber: first.cardNumber },
+          { id: second.id, name: 'Anna Nowak', cardNumber: second.cardNumber },
+        ]);
+        expect(first.cardNumber).not.toBe(second.cardNumber);
+      });
+
+      it('returns only id, name and card number, never the email', async () => {
+        const created = await addMember('Anna Nowak');
+        const res = await http.get('/members').expect(200);
+        expect(res.body.items).toEqual([
+          {
+            id: created.id,
+            name: 'Anna Nowak',
+            cardNumber: created.cardNumber,
+          },
+        ]);
+        expect(JSON.stringify(res.body)).not.toContain('example.com');
+      });
+
+      it('orders by name and then by card number', async () => {
+        await addMember('Carl');
+        const bea1 = await addMember('Bea');
+        await addMember('Adam');
+        const bea2 = await addMember('Bea');
+        const res = await http.get('/members').expect(200);
+        expect(res.body.items.map((m: { name: string }) => m.name)).toEqual([
+          'Adam',
+          'Bea',
+          'Bea',
+          'Carl',
+        ]);
+        expect(res.body.items[1].cardNumber).toBe(bea1.cardNumber);
+        expect(res.body.items[2].cardNumber).toBe(bea2.cardNumber);
+      });
+
+      it('paginates and counts all matches', async () => {
+        for (const name of ['Ann A', 'Ann B', 'Ann C', 'Other']) {
+          await addMember(name);
+        }
+        const res = await http
+          .get('/members?search=ann&page=2&limit=2')
+          .expect(200);
+        expect(res.body.total).toBe(3);
+        expect(res.body.page).toBe(2);
+        expect(res.body.limit).toBe(2);
+        expect(res.body.items.map((m: { name: string }) => m.name)).toEqual([
+          'Ann C',
+        ]);
+      });
+
+      it('returns an empty page when nothing matches', async () => {
+        await addMember('Anna Nowak');
+        const res = await http.get('/members?search=zzz').expect(200);
+        expect(res.body).toEqual({ items: [], total: 0, page: 1, limit: 20 });
+      });
+
+      it('returns an empty page beyond the last page', async () => {
+        await addMember('Anna Nowak');
+        const res = await http.get('/members?page=5').expect(200);
+        expect(res.body.items).toEqual([]);
+        expect(res.body.total).toBe(1);
+      });
+
+      it.each([
+        ['an empty search', '?search='],
+        ['a blank search', '?search=%20%20'],
+        ['a search over 100 characters', `?search=${'a'.repeat(101)}`],
+        ['a repeated search', '?search=a&search=b'],
+        ['an object as search', '?search[x]=a'],
+        ['an unknown parameter', '?name=anna'],
+        ['a page of 0', '?page=0'],
+        ['a limit over 100', '?limit=101'],
+      ])('returns 400 for %s', async (_label, query) => {
+        await http.get(`/members${query}`).expect(400);
+      });
+
+      it('accepts a search of exactly 100 characters, trimmed', async () => {
+        await addMember('Anna Nowak');
+        await http.get(`/members?search=%20${'a'.repeat(100)}%20`).expect(200);
+      });
+    });
+
     describe('database guarantees', () => {
       it('rejects a second member with the same card number', async () => {
         const created = await http
