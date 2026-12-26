@@ -31,18 +31,30 @@ export function getLoanStatus(loan: LoanDates, now: Date): LoanStatus {
   return isOverdue(loan, now) ? 'overdue' : 'current';
 }
 
+export const MEMBER_HAS_BOOK_MESSAGE = 'Member already has a copy of this book';
+export const NO_FREE_COPY_MESSAGE = 'No copy of this book is available';
+
 export interface BorrowCheck {
-  bookOnLoan: boolean;
+  hasFreeCopy: boolean;
+  memberHasBook: boolean;
   activeLoansCount: number;
 }
 
-/** Returns a reason why the loan is not allowed, or null if it is allowed. */
+/**
+ * Returns a reason why the loan is not allowed, or null if it is allowed.
+ * A member who already holds the book is told so before "no free copy",
+ * because that is the more useful answer when they hold the last copy.
+ */
 export function getBorrowRejection({
-  bookOnLoan,
+  hasFreeCopy,
+  memberHasBook,
   activeLoansCount,
 }: BorrowCheck): string | null {
-  if (bookOnLoan) {
-    return 'Book is already on loan';
+  if (memberHasBook) {
+    return MEMBER_HAS_BOOK_MESSAGE;
+  }
+  if (!hasFreeCopy) {
+    return NO_FREE_COPY_MESSAGE;
   }
   if (activeLoansCount >= MAX_ACTIVE_LOANS) {
     return `Member already has ${MAX_ACTIVE_LOANS} active loans`;

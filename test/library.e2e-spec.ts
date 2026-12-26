@@ -31,7 +31,9 @@ describe('Library API (e2e)', () => {
 
   beforeEach(async () => {
     fakeNow = null;
-    await app.get(DataSource).query('TRUNCATE loans, members, books CASCADE');
+    await app
+      .get(DataSource)
+      .query('TRUNCATE loans, copies, members, books CASCADE');
   });
 
   afterAll(async () => {
@@ -59,6 +61,27 @@ describe('Library API (e2e)', () => {
       .expect(201);
     return res.body.id;
   }
+
+  // There is no route for more copies yet, so go around the API.
+  async function addCopy(bookId: string): Promise<string> {
+    const rows: { id: string }[] = await app
+      .get(DataSource)
+      .query('INSERT INTO copies (book_id) VALUES ($1) RETURNING id', [bookId]);
+    return rows[0].id;
+  }
+
+  async function copiesOf(bookId: string) {
+    const rows: { id: string; inventory_number: string }[] = await app
+      .get(DataSource)
+      .query(
+        'SELECT id, inventory_number FROM copies WHERE book_id = $1 ORDER BY inventory_number',
+        [bookId],
+      );
+    return rows;
+  }
+
+  // The sequence is not reset by TRUNCATE, so only the format is known.
+  const INVENTORY_NUMBER = /^C-\d{6}$/;
 
   describe('books', () => {
     it('creates a book and returns it in the list', async () => {
@@ -91,6 +114,37 @@ describe('Library API (e2e)', () => {
     it('returns 404 for an unknown book', async () => {
       await http.get('/books/00000000-0000-4000-8000-000000000000').expect(404);
     });
+
+    it('gives a new book one copy with an inventory number', async () => {
+      const bookId = await createBook();
+      const copies = await copiesOf(bookId);
+      expect(copies).toHaveLength(1);
+      expect(copies[0].inventory_number).toMatch(INVENTORY_NUMBER);
+    });
+
+    it('does not leave a copy behind when a duplicate ISBN is rejected', async () => {
+      const book = {
+        isbn: '9780141439518',
+        title: 'Pride and Prejudice',
+        author: 'Jane Austen',
+      };
+      await http.post('/books').send(book).expect(201);
+      const res = await http.post('/books').send(book).expect(409);
+      expect(res.body.message).toBe(
+        'A book with ISBN 9780141439518 already exists',
+      );
+      const rows: { count: string }[] = await app
+        .get(DataSource)
+        .query('SELECT count(*) FROM copies');
+      expect(rows[0].count).toBe('1');
+    });
+
+    it('deletes a book without loan history together with its copies', async () => {
+      const bookId = await createBook();
+      await addCopy(bookId);
+      await http.delete(`/books/${bookId}`).expect(204);
+      expect(await copiesOf(bookId)).toEqual([]);
+    });
   });
   describe('loans', () => {
     it('borrows and returns a book', async () => {
@@ -112,7 +166,7 @@ describe('Library API (e2e)', () => {
       await http.post('/loans').send({ bookId, memberId }).expect(201);
     });
 
-    it('does not lend a book that is already on loan', async () => {
+    it('returns 409 when no copy of a book is free', async () => {
       const bookId = await createBook();
       const firstMemberId = await createMember('first@example.com');
       const secondMemberId = await createMember('second@example.com');
@@ -125,7 +179,133 @@ describe('Library API (e2e)', () => {
         .post('/loans')
         .send({ bookId, memberId: secondMemberId })
         .expect(409);
-      expect(res.body.message).toBe('Book is already on loan');
+      expect(res.body.message).toBe('No copy of this book is available');
+    });
+
+    it('lends two copies of a book to two members', async () => {
+      const bookId = await createBook();
+      await addCopy(bookId);
+      const firstMemberId = await createMember('first@example.com');
+      const secondMemberId = await createMember('second@example.com');
+
+      const first = await http
+        .post('/loans')
+        .send({ bookId, memberId: firstMemberId })
+        .expect(201);
+      const second = await http
+        .post('/loans')
+        .send({ bookId, memberId: secondMemberId })
+        .expect(201);
+
+      expect(first.body.copy.id).not.toBe(second.body.copy.id);
+      // The free copy with the lowest inventory number goes first.
+      const copies = await copiesOf(bookId);
+      expect(first.body.copy.id).toBe(copies[0].id);
+      expect(second.body.copy.id).toBe(copies[1].id);
+    });
+
+    it('returns 409 when a member asks for a second copy of the same book', async () => {
+      const bookId = await createBook();
+      await addCopy(bookId);
+      const memberId = await createMember();
+
+      await http.post('/loans').send({ bookId, memberId }).expect(201);
+      const res = await http
+        .post('/loans')
+        .send({ bookId, memberId })
+        .expect(409);
+      expect(res.body.message).toBe('Member already has a copy of this book');
+    });
+
+    it('lends the last copy only once when two requests arrive at the same time', async () => {
+      const bookId = await createBook();
+      await addCopy(bookId);
+      const holderId = await createMember('holder@example.com');
+      const firstMemberId = await createMember('first@example.com');
+      const secondMemberId = await createMember('second@example.com');
+      await http
+        .post('/loans')
+        .send({ bookId, memberId: holderId })
+        .expect(201);
+
+      const results = await Promise.all([
+        http.post('/loans').send({ bookId, memberId: firstMemberId }),
+        http.post('/loans').send({ bookId, memberId: secondMemberId }),
+      ]);
+      const statuses = results
+        .map((result) => result.status)
+        .sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 409]);
+    });
+
+    it('gives two parallel requests for a book with two free copies different copies', async () => {
+      const bookId = await createBook();
+      await addCopy(bookId);
+      const firstMemberId = await createMember('first@example.com');
+      const secondMemberId = await createMember('second@example.com');
+
+      const results = await Promise.all([
+        http.post('/loans').send({ bookId, memberId: firstMemberId }),
+        http.post('/loans').send({ bookId, memberId: secondMemberId }),
+      ]);
+      expect(results.map((result) => result.status)).toEqual([201, 201]);
+      expect(results[0].body.copy.id).not.toBe(results[1].body.copy.id);
+    });
+
+    it('lends to the same member only once when two requests arrive at the same time', async () => {
+      const bookId = await createBook();
+      await addCopy(bookId);
+      const memberId = await createMember();
+
+      const results = await Promise.all([
+        http.post('/loans').send({ bookId, memberId }),
+        http.post('/loans').send({ bookId, memberId }),
+      ]);
+      const statuses = results
+        .map((result) => result.status)
+        .sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 409]);
+    });
+
+    it('lends a copy again after it is returned', async () => {
+      const bookId = await createBook();
+      const firstMemberId = await createMember('first@example.com');
+      const secondMemberId = await createMember('second@example.com');
+
+      const first = await http
+        .post('/loans')
+        .send({ bookId, memberId: firstMemberId })
+        .expect(201);
+      await http.post(`/loans/${first.body.id}/return`).expect(200);
+      const second = await http
+        .post('/loans')
+        .send({ bookId, memberId: secondMemberId })
+        .expect(201);
+      expect(second.body.copy.id).toBe(first.body.copy.id);
+    });
+
+    it('names the copy in every loan response', async () => {
+      const bookId = await createBook();
+      const memberId = await createMember();
+
+      const borrowed = await http
+        .post('/loans')
+        .send({ bookId, memberId })
+        .expect(201);
+      const copy = borrowed.body.copy;
+      expect(copy.inventoryNumber).toMatch(INVENTORY_NUMBER);
+      expect(borrowed.body).toMatchObject({ bookId, memberId });
+      expect(borrowed.body).not.toHaveProperty('copyId');
+
+      const fetched = await http.get(`/loans/${borrowed.body.id}`).expect(200);
+      expect(fetched.body.copy).toEqual(copy);
+      expect(fetched.body).not.toHaveProperty('copyId');
+
+      const returned = await http
+        .post(`/loans/${borrowed.body.id}/return`)
+        .expect(200);
+      expect(returned.body.copy).toEqual(copy);
+      expect(returned.body).not.toHaveProperty('copyId');
     });
 
     it('limits a member to MAX_ACTIVE_LOANS active loans', async () => {
@@ -160,18 +340,59 @@ describe('Library API (e2e)', () => {
       expect(statuses).toEqual([201, 409]);
     });
 
-    it('has database guarantee: one active loan per book', async () => {
-      const bookId = await createBook();
-      const memberId = await createMember();
-      const insert = `INSERT INTO loans (book_id, member_id, loaned_at, due_at)
-        VALUES ($1, $2, now(), now() + interval '14 days')`;
+    describe('database guarantees', () => {
+      const insert = `INSERT INTO loans (book_id, copy_id, member_id, loaned_at, due_at)
+        VALUES ($1, $2, $3, now(), now() + interval '14 days')`;
 
-      const db = app.get(DataSource);
+      it('has database guarantee: one active loan per copy', async () => {
+        const bookId = await createBook();
+        const [copy] = await copiesOf(bookId);
+        const firstMemberId = await createMember('first@example.com');
+        const secondMemberId = await createMember('second@example.com');
+        const db = app.get(DataSource);
 
-      await db.query(insert, [bookId, memberId]);
-      await expect(db.query(insert, [bookId, memberId])).rejects.toThrow(
-        /loans_one_active_per_book/,
-      );
+        await db.query(insert, [bookId, copy.id, firstMemberId]);
+        await expect(
+          db.query(insert, [bookId, copy.id, secondMemberId]),
+        ).rejects.toThrow(/loans_one_active_per_copy/);
+      });
+
+      it('has database guarantee: one active loan per member and book', async () => {
+        const bookId = await createBook();
+        const [copy] = await copiesOf(bookId);
+        const otherCopyId = await addCopy(bookId);
+        const memberId = await createMember();
+        const db = app.get(DataSource);
+
+        await db.query(insert, [bookId, copy.id, memberId]);
+        await expect(
+          db.query(insert, [bookId, otherCopyId, memberId]),
+        ).rejects.toThrow(/loans_one_active_per_member_and_book/);
+      });
+
+      it("has database guarantee: a loan's copy belongs to the loan's book", async () => {
+        const bookId = await createBook();
+        const [otherCopy] = await copiesOf(await createBook());
+        const memberId = await createMember();
+
+        await expect(
+          app.get(DataSource).query(insert, [bookId, otherCopy.id, memberId]),
+        ).rejects.toThrow(/loans_copy_matches_book/);
+      });
+
+      it('has database guarantee: inventory numbers are unique', async () => {
+        const bookId = await createBook();
+        const [copy] = await copiesOf(bookId);
+
+        await expect(
+          app
+            .get(DataSource)
+            .query(
+              'INSERT INTO copies (book_id, inventory_number) VALUES ($1, $2)',
+              [bookId, copy.inventory_number],
+            ),
+        ).rejects.toThrow(/copies_inventory_number_key/);
+      });
     });
 
     it('returns 409 when a loan is returned twice', async () => {
@@ -192,7 +413,11 @@ describe('Library API (e2e)', () => {
         .post('/loans')
         .send({ bookId, memberId: await createMember() })
         .expect(201);
-      await http.delete(`/books/${bookId}`).expect(409);
+      const res = await http.delete(`/books/${bookId}`).expect(409);
+      expect(res.body.message).toBe(
+        'Cannot delete a book that has loan history',
+      );
+      expect(await copiesOf(bookId)).toHaveLength(1);
     });
 
     it('records the loan date and due date from the clock', async () => {
@@ -227,7 +452,12 @@ describe('Library API (e2e)', () => {
         .post('/loans')
         .send({ bookId: await createBook(), memberId })
         .expect(201);
-      return res.body as { id: string; bookId: string; dueAt: string };
+      return res.body as {
+        id: string;
+        bookId: string;
+        dueAt: string;
+        copy: { id: string; inventoryNumber: string };
+      };
     }
 
     async function listOverdue(query = '') {
@@ -281,6 +511,7 @@ describe('Library API (e2e)', () => {
               title: 'Test book',
               author: 'Test author',
             },
+            copy: loan.copy,
             member: { id: memberId, name: 'Reader' },
           },
         ],
@@ -456,6 +687,18 @@ describe('Library API (e2e)', () => {
       expect(
         Object.fromEntries(body.items.map((item) => [item.id, item.status])),
       ).toEqual({ [returned.id]: 'returned', [open.id]: 'current' });
+    });
+
+    it('includes the copy of each loan', async () => {
+      const memberId = await createMember();
+      const loan = await http
+        .post('/loans')
+        .send({ bookId: await createBook(), memberId })
+        .expect(201);
+
+      const body = await listLoans(memberId);
+      expect(body.items[0]).toMatchObject({ copy: loan.body.copy });
+      expect(loan.body.copy.inventoryNumber).toMatch(INVENTORY_NUMBER);
     });
 
     it('includes the book of each loan', async () => {
