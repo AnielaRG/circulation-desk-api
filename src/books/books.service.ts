@@ -8,13 +8,18 @@ import { Repository } from 'typeorm';
 import { Paginated, PaginationQueryDto } from '../common/pagination.dto.js';
 import {
   FOREIGN_KEY_VIOLATION,
+  getConstraintName,
   isPostgresError,
   RESTRICT_VIOLATION,
   UNIQUE_VIOLATION,
 } from '../common/postgres-errors.js';
+import { Copy } from '../copies/copy.entity.js';
 import { Book } from './book.entity.js';
 import { CreateBookDto } from './dto/create-book.dto.js';
 import { UpdateBookDto } from './dto/update-book.dto.js';
+
+// The name PostgreSQL gave the unique constraint on books.isbn.
+const BOOKS_ISBN_CONSTRAINT = 'books_isbn_key';
 
 @Injectable()
 export class BooksService {
@@ -24,9 +29,19 @@ export class BooksService {
 
   async create(dto: CreateBookDto): Promise<Book> {
     try {
-      return await this.books.save(this.books.create(dto));
+      // A new book starts with one copy, saved together with it.
+      return await this.books.manager.transaction(async (manager) => {
+        const book = await manager.save(manager.create(Book, dto));
+        await manager.save(manager.create(Copy, { bookId: book.id }));
+        return book;
+      });
     } catch (error) {
-      if (isPostgresError(error, UNIQUE_VIOLATION)) {
+      // The copies table has a unique inventory number too: only the ISBN
+      // constraint means the ISBN is taken.
+      if (
+        isPostgresError(error, UNIQUE_VIOLATION) &&
+        getConstraintName(error) === BOOKS_ISBN_CONSTRAINT
+      ) {
         throw new ConflictException(
           `A book with ISBN ${dto.isbn} already exists`,
         );

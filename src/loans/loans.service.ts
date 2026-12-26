@@ -16,10 +16,13 @@ import { Book } from '../books/book.entity.js';
 import { Clock } from '../common/clock.js';
 import { Paginated, PaginationQueryDto } from '../common/pagination.dto.js';
 import {
+  getConstraintName,
   isPostgresError,
   UNIQUE_VIOLATION,
 } from '../common/postgres-errors.js';
+import { Copy } from '../copies/copy.entity.js';
 import { Member } from '../members/member.entity.js';
+import { getBorrowConflictMessage } from './borrow-conflict.js';
 import { CreateLoanDto } from './dto/create-loan.dto.js';
 import { MemberLoansQueryDto } from './dto/member-loans-query.dto.js';
 import { Loan } from './loan.entity.js';
@@ -28,7 +31,24 @@ import {
   getBorrowRejection,
   getLoanStatus,
   type LoanStatus,
+  NO_FREE_COPY_MESSAGE,
 } from './loan-rules.js';
+
+export interface CopyView {
+  id: string;
+  inventoryNumber: string;
+}
+
+/** The shape of POST /loans, POST /loans/:id/return and GET /loans/:id. */
+export interface LoanResponse {
+  id: string;
+  bookId: string;
+  memberId: string;
+  copy: CopyView;
+  loanedAt: Date;
+  dueAt: Date;
+  returnedAt: Date | null;
+}
 
 export interface MemberLoan {
   id: string;
@@ -37,15 +57,33 @@ export interface MemberLoan {
   returnedAt: Date | null;
   status: LoanStatus;
   book: { id: string; title: string; author: string };
+  copy: CopyView;
 }
 
 export type OverdueLoan = MemberLoan & {
   member: { id: string; name: string };
 };
 
-/** Maps a loan loaded with its book to the shape both loan lists return. */
+function toCopyView(copy: Copy): CopyView {
+  return { id: copy.id, inventoryNumber: copy.inventoryNumber };
+}
+
+function toLoanResponse(loan: Loan, copy: Copy): LoanResponse {
+  return {
+    id: loan.id,
+    bookId: loan.bookId,
+    memberId: loan.memberId,
+    copy: toCopyView(copy),
+    loanedAt: loan.loanedAt,
+    dueAt: loan.dueAt,
+    returnedAt: loan.returnedAt,
+  };
+}
+
+/** Maps a loan loaded with its book and copy to the shape both loan lists return. */
 function toLoanView(loan: Loan, now: Date): MemberLoan {
-  // `loan.book!` is safe: the relation is always loaded and book_id is NOT NULL.
+  // `loan.book!` and `loan.copy!` are safe: the relations are always loaded
+  // and book_id and copy_id are NOT NULL.
   return {
     id: loan.id,
     loanedAt: loan.loanedAt,
@@ -57,6 +95,7 @@ function toLoanView(loan: Loan, now: Date): MemberLoan {
       title: loan.book!.title,
       author: loan.book!.author,
     },
+    copy: toCopyView(loan.copy!),
   };
 }
 
@@ -89,13 +128,17 @@ export class LoansService {
     private readonly clock: Clock,
   ) {}
 
-  async borrow(dto: CreateLoanDto): Promise<Loan> {
+  async borrow(dto: CreateLoanDto): Promise<LoanResponse> {
     try {
       return await this.borrowInTransaction(dto);
     } catch (error) {
-      // Safety net: the unique index on active loans rejected a second loan.
+      // Safety net: a unique index on active loans rejected the loan. Any
+      // other unique violation is not a loan rule, so it is not a 409.
       if (isPostgresError(error, UNIQUE_VIOLATION)) {
-        throw new ConflictException('Book is already on loan');
+        const message = getBorrowConflictMessage(getConstraintName(error));
+        if (message) {
+          throw new ConflictException(message);
+        }
       }
       throw error;
     }
@@ -104,10 +147,11 @@ export class LoansService {
   private borrowInTransaction({
     bookId,
     memberId,
-  }: CreateLoanDto): Promise<Loan> {
+  }: CreateLoanDto): Promise<LoanResponse> {
     return this.dataSource.transaction(async (manager) => {
       // Lock the book and the member rows, so two parallel requests
-      // cannot both pass the checks below.
+      // cannot both pass the checks below. The lock on the book also keeps
+      // two requests from picking the same free copy, so the copy needs none.
       const book = await manager.findOne(Book, {
         where: { id: bookId },
         lock: { mode: 'pessimistic_write' },
@@ -124,32 +168,60 @@ export class LoansService {
         throw new NotFoundException(`Member ${memberId} not found`);
       }
 
-      const bookOnLoan = await manager.exists(Loan, {
-        where: { bookId, returnedAt: IsNull() },
+      // The free copy with the lowest inventory number.
+      const freeCopy = await manager
+        .createQueryBuilder(Copy, 'copy')
+        .where('copy.bookId = :bookId', { bookId })
+        .andWhere(
+          `NOT EXISTS (
+            SELECT 1 FROM loans
+            WHERE loans.copy_id = copy.id AND loans.returned_at IS NULL
+          )`,
+        )
+        .orderBy('copy.inventoryNumber', 'ASC')
+        .getOne();
+      const memberHasBook = await manager.exists(Loan, {
+        where: { bookId, memberId, returnedAt: IsNull() },
       });
       const activeLoansCount = await manager.count(Loan, {
         where: { memberId, returnedAt: IsNull() },
       });
 
-      const rejection = getBorrowRejection({ bookOnLoan, activeLoansCount });
+      const rejection = getBorrowRejection({
+        hasFreeCopy: freeCopy !== null,
+        memberHasBook,
+        activeLoansCount,
+      });
       if (rejection) {
         throw new ConflictException(rejection);
       }
+      // Narrows the type only: getBorrowRejection has already refused a
+      // missing copy, so this throws the same 409 and is never reached.
+      if (!freeCopy) {
+        throw new ConflictException(NO_FREE_COPY_MESSAGE);
+      }
+      const copy = freeCopy;
 
       const loanedAt = this.clock.now();
-      const loan = manager.create(Loan, {
-        bookId,
-        memberId,
-        loanedAt,
-        dueAt: calculateDueDate(loanedAt),
-        returnedAt: null,
-      });
-      return manager.save(loan);
+      const loan = await manager.save(
+        manager.create(Loan, {
+          bookId,
+          copyId: copy.id,
+          memberId,
+          loanedAt,
+          dueAt: calculateDueDate(loanedAt),
+          returnedAt: null,
+        }),
+      );
+      return toLoanResponse(loan, copy);
     });
   }
 
-  returnLoan(id: string): Promise<Loan> {
+  returnLoan(id: string): Promise<LoanResponse> {
     return this.dataSource.transaction(async (manager) => {
+      // Lock the loan row only, without relations: FOR UPDATE cannot be
+      // applied to the nullable side of an outer join. The copy is loaded
+      // afterwards.
       const loan = await manager.findOne(Loan, {
         where: { id },
         lock: { mode: 'pessimistic_write' },
@@ -161,7 +233,9 @@ export class LoansService {
         throw new ConflictException('Loan has already been returned');
       }
       loan.returnedAt = this.clock.now();
-      return manager.save(loan);
+      await manager.save(loan);
+      const copy = await manager.findOneByOrFail(Copy, { id: loan.copyId });
+      return toLoanResponse(loan, copy);
     });
   }
 
@@ -183,7 +257,7 @@ export class LoansService {
       .getRepository(Loan)
       .findAndCount({
         where: { memberId, ...statusFilter(status, now) },
-        relations: { book: true },
+        relations: { book: true, copy: true },
         order: { loanedAt: 'DESC', id: 'DESC' },
         skip: (page - 1) * limit,
         take: limit,
@@ -204,7 +278,7 @@ export class LoansService {
       .getRepository(Loan)
       .findAndCount({
         where: statusFilter('overdue', now),
-        relations: { book: true, member: true },
+        relations: { book: true, copy: true, member: true },
         // Longest overdue first; id keeps the order stable across pages.
         order: { dueAt: 'ASC', id: 'ASC' },
         skip: (page - 1) * limit,
@@ -219,11 +293,15 @@ export class LoansService {
     return { items, total, page, limit };
   }
 
-  async findOne(id: string): Promise<Loan> {
-    const loan = await this.dataSource.getRepository(Loan).findOneBy({ id });
+  async findOne(id: string): Promise<LoanResponse> {
+    const loan = await this.dataSource.getRepository(Loan).findOne({
+      where: { id },
+      relations: { copy: true },
+    });
     if (!loan) {
       throw new NotFoundException(`Loan ${id} not found`);
     }
-    return loan;
+    // `loan.copy!` is safe: the relation is loaded and copy_id is NOT NULL.
+    return toLoanResponse(loan, loan.copy!);
   }
 }

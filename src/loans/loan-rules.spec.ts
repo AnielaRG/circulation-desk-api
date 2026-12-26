@@ -58,30 +58,47 @@ describe('calculateDueDate', () => {
 });
 
 describe('getBorrowRejection', () => {
-  it('allows a loan when the book is available and the member is under the limit', () => {
-    expect(
-      getBorrowRejection({ bookOnLoan: false, activeLoansCount: 0 }),
-    ).toBeNull();
+  const allowed = {
+    hasFreeCopy: true,
+    memberHasBook: false,
+    activeLoansCount: 0,
+  };
+
+  it('allows a loan when a copy is free and the member is under the limit', () => {
+    expect(getBorrowRejection(allowed)).toBeNull();
     expect(
       getBorrowRejection({
-        bookOnLoan: false,
+        ...allowed,
         activeLoansCount: MAX_ACTIVE_LOANS - 1,
       }),
     ).toBeNull();
   });
 
-  it('rejects a book that is already on loan', () => {
-    expect(getBorrowRejection({ bookOnLoan: true, activeLoansCount: 0 })).toBe(
-      'Book is already on loan',
+  it('rejects a book with no free copy', () => {
+    expect(getBorrowRejection({ ...allowed, hasFreeCopy: false })).toBe(
+      'No copy of this book is available',
     );
+  });
+
+  it('rejects a member who already holds a copy of the book', () => {
+    expect(getBorrowRejection({ ...allowed, memberHasBook: true })).toBe(
+      'Member already has a copy of this book',
+    );
+  });
+
+  it('reports a member who holds the book before a missing copy', () => {
+    expect(
+      getBorrowRejection({
+        ...allowed,
+        hasFreeCopy: false,
+        memberHasBook: true,
+      }),
+    ).toBe('Member already has a copy of this book');
   });
 
   it('rejects a member who reached the limit', () => {
     expect(
-      getBorrowRejection({
-        bookOnLoan: false,
-        activeLoansCount: MAX_ACTIVE_LOANS,
-      }),
+      getBorrowRejection({ ...allowed, activeLoansCount: MAX_ACTIVE_LOANS }),
     ).toBe('Member already has 3 active loans');
   });
 });

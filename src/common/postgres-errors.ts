@@ -11,3 +11,10 @@ export function isPostgresError(error: unknown, code: string): boolean {
     (error.driverError as { code?: string }).code === code
   );
 }
+
+/** The name of the constraint a database error violated, if it names one. */
+export function getConstraintName(error: unknown): string | undefined {
+  return error instanceof QueryFailedError
+    ? (error.driverError as { constraint?: string }).constraint
+    : undefined;
+}

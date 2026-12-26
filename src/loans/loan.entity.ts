@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Book } from '../books/book.entity.js';
+import { Copy } from '../copies/copy.entity.js';
 import { Member } from '../members/member.entity.js';
 
 @Entity('loans')
@@ -19,6 +20,13 @@ export class Loan {
   @ManyToOne(() => Book, { onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'book_id' })
   book?: Book;
+
+  @Column({ name: 'copy_id', type: 'uuid' })
+  copyId: string;
+
+  @ManyToOne(() => Copy, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'copy_id' })
+  copy?: Copy;
 
   @Column({ name: 'member_id', type: 'uuid' })
   memberId: string;
