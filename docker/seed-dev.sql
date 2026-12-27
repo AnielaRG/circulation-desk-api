@@ -8,7 +8,8 @@
 -- They are random UUIDs, as the API generates, so no id can be guessed from another.
 -- Loan dates are relative to now(), so overdue loans are overdue whenever it first runs.
 -- It respects the API's rules: one active loan per copy, one active loan per member
--- and book, at most 3 per member, and a due date 14 days after the loan date.
+-- and book, at most 3 per member, a due date 14 days after the loan date, and
+-- no loan made while its member had an overdue one.
 -- Pride and Prejudice has three copies; two are on loan and one is free.
 
 BEGIN;

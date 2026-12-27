@@ -32,26 +32,36 @@ export function getLoanStatus(loan: LoanDates, now: Date): LoanStatus {
 }
 
 export const MEMBER_HAS_BOOK_MESSAGE = 'Member already has a copy of this book';
+export const MEMBER_HAS_OVERDUE_LOAN_MESSAGE = 'Member has an overdue loan';
 export const NO_FREE_COPY_MESSAGE = 'No copy of this book is available';
 
 export interface BorrowCheck {
   hasFreeCopy: boolean;
   memberHasBook: boolean;
+  memberHasOverdueLoan: boolean;
   activeLoansCount: number;
 }
 
 /**
  * Returns a reason why the loan is not allowed, or null if it is allowed.
- * A member who already holds the book is told so before "no free copy",
- * because that is the more useful answer when they hold the last copy.
+ * The order of the refusals is: the member already has this book, the member
+ * has an overdue loan, no free copy, the loan limit. A member who already
+ * holds the book is told so before anything else, because that is the more
+ * useful answer when they hold the last copy. An overdue loan comes next,
+ * because it blocks every borrow and the member must fix it first, whatever
+ * the state of this book.
  */
 export function getBorrowRejection({
   hasFreeCopy,
   memberHasBook,
+  memberHasOverdueLoan,
   activeLoansCount,
 }: BorrowCheck): string | null {
   if (memberHasBook) {
     return MEMBER_HAS_BOOK_MESSAGE;
+  }
+  if (memberHasOverdueLoan) {
+    return MEMBER_HAS_OVERDUE_LOAN_MESSAGE;
   }
   if (!hasFreeCopy) {
     return NO_FREE_COPY_MESSAGE;
