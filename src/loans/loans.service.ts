@@ -169,6 +169,10 @@ export class LoansService {
         throw new NotFoundException(`Member ${memberId} not found`);
       }
 
+      // Read the clock once: the overdue check and loanedAt use the same
+      // instant.
+      const now = this.clock.now();
+
       // The free copy with the lowest inventory number.
       const freeCopy = await manager
         .createQueryBuilder(Copy, 'copy')
@@ -179,6 +183,9 @@ export class LoansService {
       const memberHasBook = await manager.exists(Loan, {
         where: { bookId, memberId, returnedAt: IsNull() },
       });
+      const memberHasOverdueLoan = await manager.exists(Loan, {
+        where: { memberId, ...statusFilter('overdue', now) },
+      });
       const activeLoansCount = await manager.count(Loan, {
         where: { memberId, returnedAt: IsNull() },
       });
@@ -186,6 +193,7 @@ export class LoansService {
       const rejection = getBorrowRejection({
         hasFreeCopy: freeCopy !== null,
         memberHasBook,
+        memberHasOverdueLoan,
         activeLoansCount,
       });
       if (rejection) {
@@ -198,14 +206,13 @@ export class LoansService {
       }
       const copy = freeCopy;
 
-      const loanedAt = this.clock.now();
       const loan = await manager.save(
         manager.create(Loan, {
           bookId,
           copyId: copy.id,
           memberId,
-          loanedAt,
-          dueAt: calculateDueDate(loanedAt),
+          loanedAt: now,
+          dueAt: calculateDueDate(now),
           returnedAt: null,
         }),
       );

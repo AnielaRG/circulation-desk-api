@@ -1144,6 +1144,96 @@ describe('Library API (e2e)', () => {
       );
     });
 
+    describe('overdue loan blocks borrowing', () => {
+      const OVERDUE_MESSAGE = 'Member has an overdue loan';
+
+      // Lends a book at a moment long past, so the loan is overdue at the
+      // real current time.
+      async function borrowLongAgo(memberId: string) {
+        fakeNow = new Date('2026-01-01T10:00:00.000Z');
+        const res = await http
+          .post('/loans')
+          .send({ bookId: await createBook(), memberId })
+          .expect(201);
+        fakeNow = null;
+        return res.body as { id: string; dueAt: string };
+      }
+
+      it('returns 409 when the member has an overdue loan', async () => {
+        const memberId = await createMember();
+        await borrowLongAgo(memberId);
+
+        const res = await http
+          .post('/loans')
+          .send({ bookId: await createBook(), memberId })
+          .expect(409);
+        expect(res.body.message).toBe(OVERDUE_MESSAGE);
+      });
+
+      it('allows a loan at the due moment and refuses it one second later', async () => {
+        const memberId = await createMember();
+        const overdue = await http
+          .post('/loans')
+          .send({ bookId: await createBook(), memberId })
+          .expect(201);
+        const dueAt = new Date(overdue.body.dueAt);
+
+        fakeNow = dueAt;
+        await http
+          .post('/loans')
+          .send({ bookId: await createBook(), memberId })
+          .expect(201);
+
+        fakeNow = new Date(dueAt.getTime() + 1000);
+        const res = await http
+          .post('/loans')
+          .send({ bookId: await createBook(), memberId })
+          .expect(409);
+        expect(res.body.message).toBe(OVERDUE_MESSAGE);
+      });
+
+      it('allows a loan again after the overdue book is returned', async () => {
+        const memberId = await createMember();
+        const overdue = await borrowLongAgo(memberId);
+        await http
+          .post('/loans')
+          .send({ bookId: await createBook(), memberId })
+          .expect(409);
+
+        await http.post(`/loans/${overdue.id}/return`).expect(200);
+        await http
+          .post('/loans')
+          .send({ bookId: await createBook(), memberId })
+          .expect(201);
+      });
+
+      it("does not refuse a member because of another member's overdue loan", async () => {
+        await borrowLongAgo(await createMember('late@example.com'));
+        await http
+          .post('/loans')
+          .send({
+            bookId: await createBook(),
+            memberId: await createMember('punctual@example.com'),
+          })
+          .expect(201);
+      });
+
+      it('creates no loan when the request is refused', async () => {
+        const memberId = await createMember();
+        await borrowLongAgo(memberId);
+        const bookId = await createBook();
+
+        await http.post('/loans').send({ bookId, memberId }).expect(409);
+
+        const [{ count }]: { count: string }[] = await app
+          .get(DataSource)
+          .query('SELECT count(*) FROM loans');
+        expect(count).toBe('1');
+        const copies = await http.get(`/books/${bookId}/copies`).expect(200);
+        expect(copies.body.items[0].loan).toBeNull();
+      });
+    });
+
     it('lends a book only once when two requests arrive at the same time', async () => {
       const bookId = await createBook();
       const firstMemberId = await createMember('first@example.com');

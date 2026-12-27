@@ -61,6 +61,7 @@ describe('getBorrowRejection', () => {
   const allowed = {
     hasFreeCopy: true,
     memberHasBook: false,
+    memberHasOverdueLoan: false,
     activeLoansCount: 0,
   };
 
@@ -94,6 +95,42 @@ describe('getBorrowRejection', () => {
         memberHasBook: true,
       }),
     ).toBe('Member already has a copy of this book');
+  });
+
+  it('rejects a member who has an overdue loan', () => {
+    expect(getBorrowRejection({ ...allowed, memberHasOverdueLoan: true })).toBe(
+      'Member has an overdue loan',
+    );
+  });
+
+  it('reports a member who holds the book before an overdue loan', () => {
+    expect(
+      getBorrowRejection({
+        ...allowed,
+        memberHasBook: true,
+        memberHasOverdueLoan: true,
+      }),
+    ).toBe('Member already has a copy of this book');
+  });
+
+  it('reports an overdue loan before a missing copy', () => {
+    expect(
+      getBorrowRejection({
+        ...allowed,
+        hasFreeCopy: false,
+        memberHasOverdueLoan: true,
+      }),
+    ).toBe('Member has an overdue loan');
+  });
+
+  it('reports an overdue loan before the loan limit', () => {
+    expect(
+      getBorrowRejection({
+        ...allowed,
+        memberHasOverdueLoan: true,
+        activeLoansCount: MAX_ACTIVE_LOANS,
+      }),
+    ).toBe('Member has an overdue loan');
   });
 
   it('rejects a member who reached the limit', () => {
