@@ -13,8 +13,11 @@ import {
   RESTRICT_VIOLATION,
   UNIQUE_VIOLATION,
 } from '../common/postgres-errors.js';
+import { Clock } from '../common/clock.js';
 import { Copy } from '../copies/copy.entity.js';
 import { freeCopyCondition } from '../copies/free-copy.js';
+import { Loan } from '../loans/loan.entity.js';
+import { type DueSummary, summarizeActiveLoans } from '../loans/loan-rules.js';
 import { Book } from './book.entity.js';
 import { splitSearchWords, wordMatchSql } from '../common/search.js';
 import { CreateBookDto } from './dto/create-book.dto.js';
@@ -24,15 +27,28 @@ import {
 } from './dto/find-books-query.dto.js';
 import { UpdateBookDto } from './dto/update-book.dto.js';
 
-/** The two numbers GET /books and GET /books/:id add to a book. */
-interface CopyCounts {
+/** The four values GET /books and GET /books/:id add to a book. */
+interface CopyFigures extends DueSummary {
   availableCopies: number;
   totalCopies: number;
 }
 
-export type BookWithCopies = Book & CopyCounts;
+export type BookWithCopies = Book & CopyFigures;
 
-const NO_COPIES: CopyCounts = { availableCopies: 0, totalCopies: 0 };
+const NO_COPIES: CopyFigures = {
+  availableCopies: 0,
+  totalCopies: 0,
+  overdueCopies: 0,
+  nextDueAt: null,
+};
+
+/** One row of the grouped query; `dueDates` is null when no copy is on loan. */
+interface CopyFiguresRow {
+  bookId: string;
+  availableCopies: number;
+  totalCopies: number;
+  dueDates: Date[] | null;
+}
 
 // The value from the request only picks a key here; it never goes into the SQL.
 const BOOK_SORT_COLUMNS: Record<BookSortField, string> = {
@@ -48,6 +64,7 @@ const BOOKS_ISBN_CONSTRAINT = 'books_isbn_key';
 export class BooksService {
   constructor(
     @InjectRepository(Book) private readonly books: Repository<Book>,
+    private readonly clock: Clock,
   ) {}
 
   async create(dto: CreateBookDto): Promise<Book> {
@@ -101,17 +118,21 @@ export class BooksService {
     });
 
     const [books, total] = await query.getManyAndCount();
-    const counts = await this.countCopies(books.map((book) => book.id));
+    // Read the clock once: every book is judged at the same moment.
+    const figures = await this.getCopyFigures(
+      books.map((book) => book.id),
+      this.clock.now(),
+    );
     const items = books.map((book) =>
-      Object.assign(book, counts.get(book.id) ?? NO_COPIES),
+      Object.assign(book, figures.get(book.id) ?? NO_COPIES),
     );
     return { items, total, page, limit };
   }
 
   async findOne(id: string): Promise<BookWithCopies> {
     const book = await this.findBook(id);
-    const counts = await this.countCopies([id]);
-    return Object.assign(book, counts.get(id) ?? NO_COPIES);
+    const figures = await this.getCopyFigures([id], this.clock.now());
+    return Object.assign(book, figures.get(id) ?? NO_COPIES);
   }
 
   private async findBook(id: string): Promise<Book> {
@@ -124,28 +145,50 @@ export class BooksService {
     return book;
   }
 
-  /** One grouped query for the given books; a book without copies has no row. */
-  private async countCopies(
+  /**
+   * One grouped query for the given books; a book without copies has no row.
+   * It joins the active loan of each copy and collects the due dates, so all
+   * four values come from one snapshot. A copy has at most one active loan,
+   * guaranteed by the unique index `loans_one_active_per_copy`; `totalCopies`
+   * and the due dates depend on it, because a second active loan would
+   * multiply the copy's row and count it twice. Whether a loan is overdue is decided in code by
+   * `summarizeActiveLoans`, not in SQL.
+   */
+  private async getCopyFigures(
     bookIds: string[],
-  ): Promise<Map<string, CopyCounts>> {
+    now: Date,
+  ): Promise<Map<string, CopyFigures>> {
     if (bookIds.length === 0) {
       return new Map();
     }
     const rows = await this.books.manager
       .createQueryBuilder(Copy, 'copy')
+      .leftJoin(
+        Loan,
+        'loan',
+        'loan.copyId = copy.id AND loan.returnedAt IS NULL',
+      )
       .select('copy.bookId', 'bookId')
       .addSelect('count(*)::int', 'totalCopies')
       .addSelect(
         `count(*) FILTER (WHERE ${freeCopyCondition('copy')})::int`,
         'availableCopies',
       )
+      .addSelect(
+        'array_agg(loan.dueAt) FILTER (WHERE loan.id IS NOT NULL)',
+        'dueDates',
+      )
       .where('copy.bookId IN (:...bookIds)', { bookIds })
       .groupBy('copy.bookId')
-      .getRawMany<CopyCounts & { bookId: string }>();
+      .getRawMany<CopyFiguresRow>();
     return new Map(
-      rows.map(({ bookId, availableCopies, totalCopies }) => [
+      rows.map(({ bookId, availableCopies, totalCopies, dueDates }) => [
         bookId,
-        { availableCopies, totalCopies },
+        {
+          availableCopies,
+          totalCopies,
+          ...summarizeActiveLoans(dueDates ?? [], now),
+        },
       ]),
     );
   }
