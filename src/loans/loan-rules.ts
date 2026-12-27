@@ -31,6 +31,29 @@ export function getLoanStatus(loan: LoanDates, now: Date): LoanStatus {
   return isOverdue(loan, now) ? 'overdue' : 'current';
 }
 
+export interface DueSummary {
+  overdueCopies: number;
+  nextDueAt: Date | null;
+}
+
+/**
+ * Summarises the active loans of one book, given their due dates: how many
+ * are overdue, and the earliest due date among those that are not (null when
+ * there is none). Each active loan holds one copy, so the count is of copies.
+ */
+export function summarizeActiveLoans(dueDates: Date[], now: Date): DueSummary {
+  let overdueCopies = 0;
+  let nextDueAt: Date | null = null;
+  for (const dueAt of dueDates) {
+    if (isOverdue({ dueAt, returnedAt: null }, now)) {
+      overdueCopies++;
+    } else if (nextDueAt === null || dueAt.getTime() < nextDueAt.getTime()) {
+      nextDueAt = dueAt;
+    }
+  }
+  return { overdueCopies, nextDueAt };
+}
+
 export const MEMBER_HAS_BOOK_MESSAGE = 'Member already has a copy of this book';
 export const MEMBER_HAS_OVERDUE_LOAN_MESSAGE = 'Member has an overdue loan';
 export const NO_FREE_COPY_MESSAGE = 'No copy of this book is available';

@@ -4,6 +4,7 @@ import {
   getLoanStatus,
   isOverdue,
   MAX_ACTIVE_LOANS,
+  summarizeActiveLoans,
 } from './loan-rules.js';
 
 const dueAt = new Date('2026-12-15T10:00:00Z');
@@ -45,6 +46,60 @@ describe('getLoanStatus', () => {
     expect(getLoanStatus({ dueAt, returnedAt: secondAfter }, secondAfter)).toBe(
       'returned',
     );
+  });
+});
+
+describe('summarizeActiveLoans', () => {
+  const now = new Date('2026-12-20T10:00:00Z');
+  const past = new Date('2026-12-10T10:00:00Z');
+  const soon = new Date('2026-12-22T10:00:00Z');
+  const later = new Date('2026-12-30T10:00:00Z');
+
+  it('gives 0 and null when there are no loans', () => {
+    expect(summarizeActiveLoans([], now)).toEqual({
+      overdueCopies: 0,
+      nextDueAt: null,
+    });
+  });
+
+  it('gives its due date for one current loan', () => {
+    expect(summarizeActiveLoans([soon], now)).toEqual({
+      overdueCopies: 0,
+      nextDueAt: soon,
+    });
+  });
+
+  it('counts one overdue loan and gives no next date', () => {
+    expect(summarizeActiveLoans([past], now)).toEqual({
+      overdueCopies: 1,
+      nextDueAt: null,
+    });
+  });
+
+  it('counts the overdue loans and ignores them for the next date', () => {
+    expect(summarizeActiveLoans([past, later, past, soon], now)).toEqual({
+      overdueCopies: 2,
+      nextDueAt: soon,
+    });
+  });
+
+  it('gives the earlier of two current loans, in any order', () => {
+    expect(summarizeActiveLoans([later, soon], now).nextDueAt).toEqual(soon);
+    expect(summarizeActiveLoans([soon, later], now).nextDueAt).toEqual(soon);
+  });
+
+  it('gives a null next date when every loan is overdue', () => {
+    expect(summarizeActiveLoans([past, past], now)).toEqual({
+      overdueCopies: 2,
+      nextDueAt: null,
+    });
+  });
+
+  it('treats a loan exactly at its due moment as current', () => {
+    expect(summarizeActiveLoans([dueAt], dueAt)).toEqual({
+      overdueCopies: 0,
+      nextDueAt: dueAt,
+    });
   });
 });
 

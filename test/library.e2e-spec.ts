@@ -773,6 +773,270 @@ describe('Library API (e2e)', () => {
         expect(updated.body).not.toHaveProperty('totalCopies');
       });
     });
+
+    describe('due dates', () => {
+      // A loan made at this time is due 14 days later.
+      const LOANED_AT = new Date('2026-12-01T10:00:00.000Z');
+      const DUE_AT = '2026-12-15T10:00:00.000Z';
+      const DAY_MS = 86_400_000;
+      const SECOND_MS = 1000;
+      const dayAfter = (iso: string) =>
+        new Date(new Date(iso).getTime() + DAY_MS);
+
+      async function borrowAt(
+        bookId: string,
+        email: string,
+        loanedAt: Date = LOANED_AT,
+      ) {
+        fakeNow = loanedAt;
+        const res = await http
+          .post('/loans')
+          .send({ bookId, memberId: await createMember(email) })
+          .expect(201);
+        fakeNow = null;
+        return res.body as { id: string; dueAt: string };
+      }
+
+      async function dueFiguresOf(bookId: string) {
+        const res = await http.get(`/books/${bookId}`).expect(200);
+        return {
+          overdueCopies: res.body.overdueCopies,
+          nextDueAt: res.body.nextDueAt,
+        };
+      }
+
+      it('shows 0 and null for a book with only free copies', async () => {
+        const bookId = await createBook();
+        await addCopy(bookId);
+        expect(await dueFiguresOf(bookId)).toEqual({
+          overdueCopies: 0,
+          nextDueAt: null,
+        });
+      });
+
+      it('gives the due date of a current loan, also when a copy is free', async () => {
+        const bookId = await createBook();
+        await addCopy(bookId);
+        const loan = await borrowAt(bookId, 'a@example.com');
+        fakeNow = dayAfter(LOANED_AT.toISOString());
+        const res = await http.get(`/books/${bookId}`).expect(200);
+        expect(res.body).toMatchObject({
+          availableCopies: 1,
+          totalCopies: 2,
+          overdueCopies: 0,
+          nextDueAt: loan.dueAt,
+        });
+        expect(loan.dueAt).toBe(DUE_AT);
+      });
+
+      it('counts an overdue loan and gives no next date', async () => {
+        const bookId = await createBook();
+        await borrowAt(bookId, 'a@example.com');
+        fakeNow = dayAfter(DUE_AT);
+        expect(await dueFiguresOf(bookId)).toEqual({
+          overdueCopies: 1,
+          nextDueAt: null,
+        });
+      });
+
+      it('counts the overdue loans and gives the earliest due date of the others', async () => {
+        const bookId = await createBook();
+        await addCopy(bookId);
+        await addCopy(bookId);
+        await addCopy(bookId);
+        await borrowAt(bookId, 'a@example.com', LOANED_AT);
+        const early = await borrowAt(
+          bookId,
+          'b@example.com',
+          new Date('2026-12-10T10:00:00.000Z'),
+        );
+        await borrowAt(
+          bookId,
+          'c@example.com',
+          new Date('2026-12-12T10:00:00.000Z'),
+        );
+        fakeNow = new Date('2026-12-20T10:00:00.000Z');
+        const res = await http.get(`/books/${bookId}`).expect(200);
+        expect(res.body).toMatchObject({
+          availableCopies: 1,
+          totalCopies: 4,
+          overdueCopies: 1,
+          nextDueAt: early.dueAt,
+        });
+      });
+
+      it('changes the values after a return', async () => {
+        const bookId = await createBook();
+        await addCopy(bookId);
+        const overdue = await borrowAt(bookId, 'a@example.com', LOANED_AT);
+        const earlier = await borrowAt(
+          bookId,
+          'b@example.com',
+          new Date('2026-12-10T10:00:00.000Z'),
+        );
+        fakeNow = new Date('2026-12-16T10:00:00.000Z');
+        expect(await dueFiguresOf(bookId)).toEqual({
+          overdueCopies: 1,
+          nextDueAt: earlier.dueAt,
+        });
+
+        await http.post(`/loans/${overdue.id}/return`).expect(200);
+        expect(await dueFiguresOf(bookId)).toEqual({
+          overdueCopies: 0,
+          nextDueAt: earlier.dueAt,
+        });
+
+        await http.post(`/loans/${earlier.id}/return`).expect(200);
+        expect(await dueFiguresOf(bookId)).toEqual({
+          overdueCopies: 0,
+          nextDueAt: null,
+        });
+      });
+
+      it('treats a loan at its due moment as current and one second later as overdue', async () => {
+        const bookId = await createBook();
+        await borrowAt(bookId, 'a@example.com');
+
+        fakeNow = new Date(DUE_AT);
+        expect(await dueFiguresOf(bookId)).toEqual({
+          overdueCopies: 0,
+          nextDueAt: DUE_AT,
+        });
+
+        fakeNow = new Date(new Date(DUE_AT).getTime() + SECOND_MS);
+        expect(await dueFiguresOf(bookId)).toEqual({
+          overdueCopies: 1,
+          nextDueAt: null,
+        });
+      });
+
+      it('does not count the loans of another book', async () => {
+        const bookId = await createBook();
+        const otherId = await createBook();
+        await borrowAt(otherId, 'a@example.com');
+        fakeNow = dayAfter(DUE_AT);
+        expect(await dueFiguresOf(bookId)).toEqual({
+          overdueCopies: 0,
+          nextDueAt: null,
+        });
+        expect(await dueFiguresOf(otherId)).toEqual({
+          overdueCopies: 1,
+          nextDueAt: null,
+        });
+      });
+
+      it('shows the values of each book in the list as in the single book', async () => {
+        const free = await createBook();
+        const current = await createBook();
+        const overdue = await createBook();
+        const none = await createBook();
+        await app
+          .get(DataSource)
+          .query('DELETE FROM copies WHERE book_id = $1', [none]);
+        const loan = await borrowAt(current, 'a@example.com');
+        await borrowAt(
+          overdue,
+          'b@example.com',
+          new Date('2026-11-01T10:00:00.000Z'),
+        );
+        fakeNow = new Date('2026-12-05T10:00:00.000Z');
+
+        const res = await http.get('/books').expect(200);
+        const byId = new Map(
+          res.body.items.map(
+            (item: {
+              id: string;
+              overdueCopies: number;
+              nextDueAt: string | null;
+            }) => [
+              item.id,
+              { overdueCopies: item.overdueCopies, nextDueAt: item.nextDueAt },
+            ],
+          ),
+        );
+        expect(res.body.total).toBe(4);
+        expect(byId.get(free)).toEqual({ overdueCopies: 0, nextDueAt: null });
+        expect(byId.get(current)).toEqual({
+          overdueCopies: 0,
+          nextDueAt: loan.dueAt,
+        });
+        expect(byId.get(overdue)).toEqual({
+          overdueCopies: 1,
+          nextDueAt: null,
+        });
+        expect(byId.get(none)).toEqual({ overdueCopies: 0, nextDueAt: null });
+        for (const [id, figures] of byId) {
+          expect(await dueFiguresOf(id as string)).toEqual(figures);
+        }
+      });
+
+      it('shows 0, 0, 0 and null for a book without copies', async () => {
+        const bookId = await createBook();
+        await app
+          .get(DataSource)
+          .query('DELETE FROM copies WHERE book_id = $1', [bookId]);
+        const res = await http.get(`/books/${bookId}`).expect(200);
+        expect(res.body).toMatchObject({
+          availableCopies: 0,
+          totalCopies: 0,
+          overdueCopies: 0,
+          nextDueAt: null,
+        });
+      });
+
+      it('does not add the values to the POST and PATCH responses', async () => {
+        const created = await http
+          .post('/books')
+          .send({ isbn: '9780000003001', title: 'Fir', author: 'Author' })
+          .expect(201);
+        expect(created.body).not.toHaveProperty('overdueCopies');
+        expect(created.body).not.toHaveProperty('nextDueAt');
+
+        const updated = await http
+          .patch(`/books/${created.body.id}`)
+          .send({ title: 'Fir, revised' })
+          .expect(200);
+        expect(updated.body).not.toHaveProperty('overdueCopies');
+        expect(updated.body).not.toHaveProperty('nextDueAt');
+      });
+
+      it('agrees with the copy list and with GET /loans/overdue', async () => {
+        const bookId = await createBook();
+        await addCopy(bookId);
+        await addCopy(bookId);
+        await borrowAt(bookId, 'a@example.com', LOANED_AT);
+        await borrowAt(
+          bookId,
+          'b@example.com',
+          new Date('2026-12-02T10:00:00.000Z'),
+        );
+        await borrowAt(
+          bookId,
+          'c@example.com',
+          new Date('2026-12-10T10:00:00.000Z'),
+        );
+        fakeNow = new Date('2026-12-20T10:00:00.000Z');
+
+        const book = await http.get(`/books/${bookId}`).expect(200);
+        const copies = await http.get(`/books/${bookId}/copies`).expect(200);
+        const overdueLoans = await http.get('/loans/overdue').expect(200);
+
+        const overdueInCopies = copies.body.items.filter(
+          (copy: { loan: { status: string } | null }) =>
+            copy.loan?.status === 'overdue',
+        );
+        expect(book.body.overdueCopies).toBe(2);
+        expect(overdueInCopies).toHaveLength(book.body.overdueCopies);
+        expect(overdueLoans.body.total).toBe(book.body.overdueCopies);
+        const currentDueDates = copies.body.items
+          .filter(
+            (copy: { loan: { status: string } | null }) =>
+              copy.loan?.status === 'current',
+          )
+          .map((copy: { loan: { dueAt: string } }) => copy.loan.dueAt);
+        expect(currentDueDates).toEqual([book.body.nextDueAt]);
+      });
+    });
   });
 
   describe('copies', () => {
@@ -832,7 +1096,11 @@ describe('Library API (e2e)', () => {
         {
           id: loan.body.copy.id,
           inventoryNumber: loan.body.copy.inventoryNumber,
-          loan: { id: loan.body.id, dueAt: loan.body.dueAt },
+          loan: {
+            id: loan.body.id,
+            dueAt: loan.body.dueAt,
+            status: 'current',
+          },
         },
       ]);
     });
@@ -877,7 +1145,13 @@ describe('Library API (e2e)', () => {
           return {
             id: copy.id,
             inventoryNumber: copy.inventory_number,
-            loan: loan ? { id: loan.id, dueAt: loan.dueAt } : null,
+            loan: loan
+              ? {
+                  id: loan.id,
+                  dueAt: loan.dueAt,
+                  status: loan === overdue.body ? 'overdue' : 'current',
+                }
+              : null,
           };
         }),
       );
@@ -885,6 +1159,45 @@ describe('Library API (e2e)', () => {
       expect(
         res.body.items.filter((item: { loan: unknown }) => item.loan === null),
       ).toHaveLength(1);
+    });
+
+    describe('loan status', () => {
+      const LOANED_AT = new Date('2026-12-01T10:00:00.000Z');
+      const DUE_AT = new Date('2026-12-15T10:00:00.000Z');
+
+      async function statusAt(bookId: string, now: Date) {
+        fakeNow = now;
+        const res = await http.get(`/books/${bookId}/copies`).expect(200);
+        return res.body.items[0].loan.status;
+      }
+
+      async function borrowOne() {
+        const bookId = await createBook();
+        fakeNow = LOANED_AT;
+        await http
+          .post('/loans')
+          .send({ bookId, memberId: await createMember() })
+          .expect(201);
+        return bookId;
+      }
+
+      it('says current before the due date and overdue after it', async () => {
+        const bookId = await borrowOne();
+        expect(
+          await statusAt(bookId, new Date('2026-12-10T10:00:00.000Z')),
+        ).toBe('current');
+        expect(
+          await statusAt(bookId, new Date('2026-12-16T10:00:00.000Z')),
+        ).toBe('overdue');
+      });
+
+      it('says current at the due moment and overdue one second later', async () => {
+        const bookId = await borrowOne();
+        expect(await statusAt(bookId, DUE_AT)).toBe('current');
+        expect(await statusAt(bookId, new Date(DUE_AT.getTime() + 1000))).toBe(
+          'overdue',
+        );
+      });
     });
 
     it('lists a copy with loan history once, with its active loan', async () => {
@@ -906,7 +1219,11 @@ describe('Library API (e2e)', () => {
         {
           id: second.body.copy.id,
           inventoryNumber: second.body.copy.inventoryNumber,
-          loan: { id: second.body.id, dueAt: second.body.dueAt },
+          loan: {
+            id: second.body.id,
+            dueAt: second.body.dueAt,
+            status: 'current',
+          },
         },
       ]);
       expect(second.body.id).not.toBe(first.body.id);
