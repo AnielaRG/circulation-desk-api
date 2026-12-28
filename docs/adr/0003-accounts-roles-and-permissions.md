@@ -18,8 +18,10 @@ a librarian does not have to be a member.
 
 ### Accounts and roles
 
-- An account is a row in its own table, with an email, a password hash, a role, an
-  optional link to a member and a flag that disables it.
+- An account is a row in its own table, with a name, an email, a password hash, a
+  role, an optional link to a member and a flag that disables it.
+- The name says who did something, so the email address never has to be shown for
+  that.
 - There are two roles, `librarian` and `member`. Reading the catalogue needs no
   account.
 - An account with the role `member` must be linked to a member.
@@ -52,6 +54,9 @@ a librarian does not have to be a member.
   the role of its account allow, so there is no separate role for programs.
 - An API token cannot create or revoke API tokens. That needs a person who signed
   in.
+- A loan will record the account that registered it and, for a program, the token,
+  and the same for its return (T-097). Both come from the credential, never from
+  the request.
 
 ### Routes
 
@@ -100,6 +105,8 @@ refused.
 - An API token with `read` can fetch a member's email address from
   `GET /members/:id`. The MCP server still has to keep it from the model.
 - A forgotten password cannot be reset until the API can send email.
+- An account or a token that appears in the history of a loan is disabled or
+  revoked, not deleted.
 - The authentication packages reached version 1.0 in December 2026. They are new, so
   the code that uses them stays in one module and the e2e tests check behaviour,
   not the package.
