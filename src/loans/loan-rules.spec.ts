@@ -132,13 +132,13 @@ describe('getBorrowRejection', () => {
 
   it('rejects a book with no free copy', () => {
     expect(getBorrowRejection({ ...allowed, hasFreeCopy: false })).toBe(
-      'No copy of this book is available',
+      'no_free_copy',
     );
   });
 
   it('rejects a member who already holds a copy of the book', () => {
     expect(getBorrowRejection({ ...allowed, memberHasBook: true })).toBe(
-      'Member already has a copy of this book',
+      'member_has_book',
     );
   });
 
@@ -149,12 +149,12 @@ describe('getBorrowRejection', () => {
         hasFreeCopy: false,
         memberHasBook: true,
       }),
-    ).toBe('Member already has a copy of this book');
+    ).toBe('member_has_book');
   });
 
   it('rejects a member who has an overdue loan', () => {
     expect(getBorrowRejection({ ...allowed, memberHasOverdueLoan: true })).toBe(
-      'Member has an overdue loan',
+      'member_has_overdue_loan',
     );
   });
 
@@ -165,7 +165,7 @@ describe('getBorrowRejection', () => {
         memberHasBook: true,
         memberHasOverdueLoan: true,
       }),
-    ).toBe('Member already has a copy of this book');
+    ).toBe('member_has_book');
   });
 
   it('reports an overdue loan before a missing copy', () => {
@@ -175,7 +175,7 @@ describe('getBorrowRejection', () => {
         hasFreeCopy: false,
         memberHasOverdueLoan: true,
       }),
-    ).toBe('Member has an overdue loan');
+    ).toBe('member_has_overdue_loan');
   });
 
   it('reports an overdue loan before the loan limit', () => {
@@ -185,12 +185,12 @@ describe('getBorrowRejection', () => {
         memberHasOverdueLoan: true,
         activeLoansCount: MAX_ACTIVE_LOANS,
       }),
-    ).toBe('Member has an overdue loan');
+    ).toBe('member_has_overdue_loan');
   });
 
   it('rejects a member who reached the limit', () => {
     expect(
       getBorrowRejection({ ...allowed, activeLoansCount: MAX_ACTIVE_LOANS }),
-    ).toBe('Member already has 3 active loans');
+    ).toBe('loan_limit_reached');
   });
 });

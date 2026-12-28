@@ -1,20 +1,20 @@
-import { getBorrowConflictMessage } from './borrow-conflict.js';
+import { getBorrowConflictCode } from './borrow-conflict.js';
 
-describe('getBorrowConflictMessage', () => {
-  it('maps the one-active-loan-per-copy index to the no-free-copy message', () => {
-    expect(getBorrowConflictMessage('loans_one_active_per_copy')).toBe(
-      'No copy of this book is available',
+describe('getBorrowConflictCode', () => {
+  it('maps the one-active-loan-per-copy index to no_free_copy', () => {
+    expect(getBorrowConflictCode('loans_one_active_per_copy')).toBe(
+      'no_free_copy',
     );
   });
 
-  it('maps the one-active-loan-per-member-and-book index to the already-holds message', () => {
-    expect(
-      getBorrowConflictMessage('loans_one_active_per_member_and_book'),
-    ).toBe('Member already has a copy of this book');
+  it('maps the one-active-loan-per-member-and-book index to member_has_book', () => {
+    expect(getBorrowConflictCode('loans_one_active_per_member_and_book')).toBe(
+      'member_has_book',
+    );
   });
 
   it('returns null for any other constraint', () => {
-    expect(getBorrowConflictMessage('books_isbn_key')).toBeNull();
-    expect(getBorrowConflictMessage(undefined)).toBeNull();
+    expect(getBorrowConflictCode('books_isbn_key')).toBeNull();
+    expect(getBorrowConflictCode(undefined)).toBeNull();
   });
 });

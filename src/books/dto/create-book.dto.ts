@@ -10,6 +10,11 @@ import {
   Min,
 } from 'class-validator';
 
+export const TITLE_MAX_LENGTH = 300;
+export const AUTHOR_MAX_LENGTH = 200;
+export const MIN_PUBLISHED_YEAR = 1450;
+export const MAX_PUBLISHED_YEAR = 2100;
+
 export class CreateBookDto {
   @ApiProperty({ example: '9780441172719' })
   @Matches(/^(\d{9}[\dX]|\d{13})$/, {
@@ -20,19 +25,19 @@ export class CreateBookDto {
   @ApiProperty({ example: 'Dune' })
   @IsString()
   @IsNotEmpty()
-  @MaxLength(300)
+  @MaxLength(TITLE_MAX_LENGTH)
   title: string;
 
   @ApiProperty({ example: 'Frank Herbert' })
   @IsString()
   @IsNotEmpty()
-  @MaxLength(200)
+  @MaxLength(AUTHOR_MAX_LENGTH)
   author: string;
 
   @ApiPropertyOptional({ example: 1965 })
   @IsOptional()
   @IsInt()
-  @Min(1450)
-  @Max(2100)
+  @Min(MIN_PUBLISHED_YEAR)
+  @Max(MAX_PUBLISHED_YEAR)
   publishedYear?: number;
 }

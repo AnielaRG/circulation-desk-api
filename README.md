@@ -31,7 +31,7 @@ Built with **NestJS 12**, **PostgreSQL 18** and **TypeORM**, tested with **Vites
   - a member's loans, paginated, newest first, filterable by status (current, overdue, returned)
   - all overdue loans with book and member, longest overdue first, paginated
 - Pagination: `page` goes up to 1,000,000 and a larger one gives 400.
-- Input validation with `class-validator` (400), clear 404 and 409 errors
+- Input validation with `class-validator` (400), clear 404 and 409 errors; each has a stable `errorCode` and `details`, see [error codes](docs/errors.md)
 - OpenAPI docs at `/docs`
 
 ## Design decisions

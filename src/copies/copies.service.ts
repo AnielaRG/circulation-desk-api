@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { Book } from '../books/book.entity.js';
+import { apiError } from '../common/errors.js';
 import { Paginated, PaginationQueryDto } from '../common/pagination.dto.js';
 import {
   FOREIGN_KEY_VIOLATION,
@@ -53,7 +54,7 @@ export class CopiesService {
         isPostgresError(error, FOREIGN_KEY_VIOLATION) &&
         getConstraintName(error) === COPIES_BOOK_FOREIGN_KEY
       ) {
-        throw new NotFoundException(`Book ${bookId} not found`);
+        throw apiError('book_not_found', bookId);
       }
       throw error;
     }
@@ -67,7 +68,7 @@ export class CopiesService {
       where: { id: bookId },
     });
     if (!bookExists) {
-      throw new NotFoundException(`Book ${bookId} not found`);
+      throw apiError('book_not_found', bookId);
     }
 
     const total = await this.dataSource.getRepository(Copy).countBy({ bookId });
