@@ -1,3 +1,5 @@
+import type { ErrorCode } from '../common/errors.js';
+
 export const MAX_ACTIVE_LOANS = 3;
 export const LOAN_PERIOD_DAYS = 14;
 
@@ -54,9 +56,14 @@ export function summarizeActiveLoans(dueDates: Date[], now: Date): DueSummary {
   return { overdueCopies, nextDueAt };
 }
 
-export const MEMBER_HAS_BOOK_MESSAGE = 'Member already has a copy of this book';
-export const MEMBER_HAS_OVERDUE_LOAN_MESSAGE = 'Member has an overdue loan';
-export const NO_FREE_COPY_MESSAGE = 'No copy of this book is available';
+/** The error codes of the four rules that refuse a loan. */
+export type BorrowRejection = Extract<
+  ErrorCode,
+  | 'member_has_book'
+  | 'member_has_overdue_loan'
+  | 'no_free_copy'
+  | 'loan_limit_reached'
+>;
 
 export interface BorrowCheck {
   hasFreeCopy: boolean;
@@ -66,7 +73,8 @@ export interface BorrowCheck {
 }
 
 /**
- * Returns a reason why the loan is not allowed, or null if it is allowed.
+ * Returns the code of the reason why the loan is not allowed, or null if it
+ * is allowed.
  * The order of the refusals is: the member already has this book, the member
  * has an overdue loan, no free copy, the loan limit. A member who already
  * holds the book is told so before anything else, because that is the more
@@ -79,18 +87,18 @@ export function getBorrowRejection({
   memberHasBook,
   memberHasOverdueLoan,
   activeLoansCount,
-}: BorrowCheck): string | null {
+}: BorrowCheck): BorrowRejection | null {
   if (memberHasBook) {
-    return MEMBER_HAS_BOOK_MESSAGE;
+    return 'member_has_book';
   }
   if (memberHasOverdueLoan) {
-    return MEMBER_HAS_OVERDUE_LOAN_MESSAGE;
+    return 'member_has_overdue_loan';
   }
   if (!hasFreeCopy) {
-    return NO_FREE_COPY_MESSAGE;
+    return 'no_free_copy';
   }
   if (activeLoansCount >= MAX_ACTIVE_LOANS) {
-    return `Member already has ${MAX_ACTIVE_LOANS} active loans`;
+    return 'loan_limit_reached';
   }
   return null;
 }

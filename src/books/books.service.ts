@@ -1,10 +1,7 @@
-import {
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { apiError } from '../common/errors.js';
 import { Paginated } from '../common/pagination.dto.js';
 import {
   FOREIGN_KEY_VIOLATION,
@@ -82,9 +79,7 @@ export class BooksService {
         isPostgresError(error, UNIQUE_VIOLATION) &&
         getConstraintName(error) === BOOKS_ISBN_CONSTRAINT
       ) {
-        throw new ConflictException(
-          `A book with ISBN ${dto.isbn} already exists`,
-        );
+        throw apiError('isbn_taken', dto.isbn);
       }
       throw error;
     }
@@ -139,7 +134,7 @@ export class BooksService {
     const book = await this.books.findOneBy({ id });
 
     if (!book) {
-      throw new NotFoundException(`Book ${id} not found`);
+      throw apiError('book_not_found', id);
     }
 
     return book;
@@ -198,10 +193,11 @@ export class BooksService {
     try {
       return await this.books.save(this.books.merge(book, dto));
     } catch (error) {
-      if (isPostgresError(error, UNIQUE_VIOLATION)) {
-        throw new ConflictException(
-          `A book with ISBN ${dto.isbn} already exists`,
-        );
+      if (
+        isPostgresError(error, UNIQUE_VIOLATION) &&
+        getConstraintName(error) === BOOKS_ISBN_CONSTRAINT
+      ) {
+        throw apiError('isbn_taken', dto.isbn!);
       }
       throw error;
     }
@@ -218,9 +214,7 @@ export class BooksService {
         isPostgresError(error, RESTRICT_VIOLATION) ||
         isPostgresError(error, FOREIGN_KEY_VIOLATION)
       ) {
-        throw new ConflictException(
-          'Cannot delete a book that has loan history',
-        );
+        throw apiError('book_has_loans');
       }
       throw error;
     }

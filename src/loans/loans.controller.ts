@@ -4,11 +4,11 @@ import {
   Get,
   HttpCode,
   Param,
-  ParseUUIDPipe,
   Post,
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { ParseIdPipe } from '../common/parse-id.pipe.js';
 import { PaginationQueryDto } from '../common/pagination.dto.js';
 import { CreateLoanDto } from './dto/create-loan.dto.js';
 import { LoansService } from './loans.service.js';
@@ -25,7 +25,7 @@ export class LoansController {
 
   @Post(':id/return')
   @HttpCode(200)
-  returnLoan(@Param('id', ParseUUIDPipe) id: string) {
+  returnLoan(@Param('id', ParseIdPipe) id: string) {
     return this.loansService.returnLoan(id);
   }
 
@@ -37,7 +37,7 @@ export class LoansController {
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
+  findOne(@Param('id', ParseIdPipe) id: string) {
     return this.loansService.findOne(id);
   }
 }

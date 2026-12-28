@@ -1,10 +1,7 @@
-import {
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { apiError } from '../common/errors.js';
 import { Paginated } from '../common/pagination.dto.js';
 import {
   getConstraintName,
@@ -34,9 +31,7 @@ export class MembersService {
         isPostgresError(error, UNIQUE_VIOLATION) &&
         getConstraintName(error) === MEMBERS_EMAIL_UNIQUE
       ) {
-        throw new ConflictException(
-          `A member with email ${dto.email} already exists`,
-        );
+        throw apiError('email_taken', dto.email);
       }
       throw error;
     }
@@ -77,7 +72,7 @@ export class MembersService {
   async findOne(id: string): Promise<Member> {
     const member = await this.members.findOneBy({ id });
     if (!member) {
-      throw new NotFoundException(`Member ${id} not found`);
+      throw apiError('member_not_found', id);
     }
     return member;
   }

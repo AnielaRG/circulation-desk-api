@@ -1,8 +1,4 @@
-import {
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { HttpException, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import {
   DataSource,
@@ -14,6 +10,7 @@ import {
 } from 'typeorm';
 import { Book } from '../books/book.entity.js';
 import { Clock } from '../common/clock.js';
+import { apiError } from '../common/errors.js';
 import { Paginated, PaginationQueryDto } from '../common/pagination.dto.js';
 import {
   getConstraintName,
@@ -23,16 +20,17 @@ import {
 import { Copy } from '../copies/copy.entity.js';
 import { freeCopyCondition } from '../copies/free-copy.js';
 import { Member } from '../members/member.entity.js';
-import { getBorrowConflictMessage } from './borrow-conflict.js';
+import { getBorrowConflictCode } from './borrow-conflict.js';
 import { CreateLoanDto } from './dto/create-loan.dto.js';
 import { MemberLoansQueryDto } from './dto/member-loans-query.dto.js';
 import { Loan } from './loan.entity.js';
 import {
+  type BorrowRejection,
   calculateDueDate,
   getBorrowRejection,
   getLoanStatus,
   type LoanStatus,
-  NO_FREE_COPY_MESSAGE,
+  MAX_ACTIVE_LOANS,
 } from './loan-rules.js';
 
 export interface CopyView {
@@ -100,6 +98,13 @@ function toLoanView(loan: Loan, now: Date): MemberLoan {
   };
 }
 
+/** The 409 for a code returned by getBorrowRejection. */
+function toBorrowRefusal(code: BorrowRejection): HttpException {
+  return code === 'loan_limit_reached'
+    ? apiError(code, MAX_ACTIVE_LOANS)
+    : apiError(code);
+}
+
 /** The SQL counterpart of getLoanStatus; `now` is a bound parameter. */
 function statusFilter(
   status: LoanStatus | undefined,
@@ -136,9 +141,9 @@ export class LoansService {
       // Safety net: a unique index on active loans rejected the loan. Any
       // other unique violation is not a loan rule, so it is not a 409.
       if (isPostgresError(error, UNIQUE_VIOLATION)) {
-        const message = getBorrowConflictMessage(getConstraintName(error));
-        if (message) {
-          throw new ConflictException(message);
+        const code = getBorrowConflictCode(getConstraintName(error));
+        if (code) {
+          throw apiError(code);
         }
       }
       throw error;
@@ -158,7 +163,7 @@ export class LoansService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!book) {
-        throw new NotFoundException(`Book ${bookId} not found`);
+        throw apiError('book_not_found', bookId);
       }
 
       const member = await manager.findOne(Member, {
@@ -166,7 +171,7 @@ export class LoansService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!member) {
-        throw new NotFoundException(`Member ${memberId} not found`);
+        throw apiError('member_not_found', memberId);
       }
 
       // Read the clock once: the overdue check and loanedAt use the same
@@ -197,12 +202,12 @@ export class LoansService {
         activeLoansCount,
       });
       if (rejection) {
-        throw new ConflictException(rejection);
+        throw toBorrowRefusal(rejection);
       }
       // Narrows the type only: getBorrowRejection has already refused a
       // missing copy, so this throws the same 409 and is never reached.
       if (!freeCopy) {
-        throw new ConflictException(NO_FREE_COPY_MESSAGE);
+        throw apiError('no_free_copy');
       }
       const copy = freeCopy;
 
@@ -230,10 +235,10 @@ export class LoansService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!loan) {
-        throw new NotFoundException(`Loan ${id} not found`);
+        throw apiError('loan_not_found', id);
       }
       if (loan.returnedAt) {
-        throw new ConflictException('Loan has already been returned');
+        throw apiError('loan_already_returned');
       }
       loan.returnedAt = this.clock.now();
       await manager.save(loan);
@@ -250,7 +255,7 @@ export class LoansService {
       where: { id: memberId },
     });
     if (!memberExists) {
-      throw new NotFoundException(`Member ${memberId} not found`);
+      throw apiError('member_not_found', memberId);
     }
 
     // Read the clock once: the filter and the status of every row use
@@ -302,7 +307,7 @@ export class LoansService {
       relations: { copy: true },
     });
     if (!loan) {
-      throw new NotFoundException(`Loan ${id} not found`);
+      throw apiError('loan_not_found', id);
     }
     // `loan.copy!` is safe: the relation is loaded and copy_id is NOT NULL.
     return toLoanResponse(loan, loan.copy!);

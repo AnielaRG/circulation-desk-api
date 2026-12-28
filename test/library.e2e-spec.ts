@@ -120,9 +120,7 @@ describe('Library API (e2e)', () => {
         .post('/members')
         .send({ name: 'Other', email: 'reader@example.com' })
         .expect(409);
-      expect(res.body.message).toBe(
-        'A member with email reader@example.com already exists',
-      );
+      expect(res.body.errorCode).toBe('email_taken');
     });
 
     it('does not report a card number clash as a duplicate email', async () => {
@@ -359,8 +357,12 @@ describe('Library API (e2e)', () => {
         .post('/books')
         .send({ isbn: '123', title: '' })
         .expect(400);
-      expect(res.body.message).toEqual(
-        expect.arrayContaining(['title should not be empty']),
+      expect(res.body.errorCode).toBe('validation_failed');
+      expect(res.body.details.fields).toEqual(
+        expect.arrayContaining([
+          { field: 'isbn', rule: 'invalid_format' },
+          { field: 'title', rule: 'required' },
+        ]),
       );
     });
 
@@ -393,9 +395,7 @@ describe('Library API (e2e)', () => {
       };
       await http.post('/books').send(book).expect(201);
       const res = await http.post('/books').send(book).expect(409);
-      expect(res.body.message).toBe(
-        'A book with ISBN 9780141439518 already exists',
-      );
+      expect(res.body.errorCode).toBe('isbn_taken');
       const rows: { count: string }[] = await app
         .get(DataSource)
         .query('SELECT count(*) FROM copies');
@@ -1315,7 +1315,7 @@ describe('Library API (e2e)', () => {
         .post('/loans')
         .send({ bookId, memberId: secondMemberId })
         .expect(409);
-      expect(res.body.message).toBe('No copy of this book is available');
+      expect(res.body.errorCode).toBe('no_free_copy');
     });
 
     it('lends two copies of a book to two members', async () => {
@@ -1350,7 +1350,7 @@ describe('Library API (e2e)', () => {
         .post('/loans')
         .send({ bookId, memberId })
         .expect(409);
-      expect(res.body.message).toBe('Member already has a copy of this book');
+      expect(res.body.errorCode).toBe('member_has_book');
     });
 
     it('lends the last copy only once when two requests arrive at the same time', async () => {
@@ -1456,14 +1456,11 @@ describe('Library API (e2e)', () => {
         .post('/loans')
         .send({ bookId: await createBook(), memberId })
         .expect(409);
-      expect(res.body.message).toBe(
-        `Member already has ${MAX_ACTIVE_LOANS} active loans`,
-      );
+      expect(res.body.errorCode).toBe('loan_limit_reached');
+      expect(res.body.details).toEqual({ limit: MAX_ACTIVE_LOANS });
     });
 
     describe('overdue loan blocks borrowing', () => {
-      const OVERDUE_MESSAGE = 'Member has an overdue loan';
-
       // Lends a book at a moment long past, so the loan is overdue at the
       // real current time.
       async function borrowLongAgo(memberId: string) {
@@ -1484,7 +1481,7 @@ describe('Library API (e2e)', () => {
           .post('/loans')
           .send({ bookId: await createBook(), memberId })
           .expect(409);
-        expect(res.body.message).toBe(OVERDUE_MESSAGE);
+        expect(res.body.errorCode).toBe('member_has_overdue_loan');
       });
 
       it('allows a loan at the due moment and refuses it one second later', async () => {
@@ -1506,7 +1503,7 @@ describe('Library API (e2e)', () => {
           .post('/loans')
           .send({ bookId: await createBook(), memberId })
           .expect(409);
-        expect(res.body.message).toBe(OVERDUE_MESSAGE);
+        expect(res.body.errorCode).toBe('member_has_overdue_loan');
       });
 
       it('allows a loan again after the overdue book is returned', async () => {
@@ -1630,7 +1627,7 @@ describe('Library API (e2e)', () => {
       await http.post(`/loans/${loan.body.id}/return`).expect(200);
 
       const res = await http.post(`/loans/${loan.body.id}/return`).expect(409);
-      expect(res.body.message).toBe(`Loan has already been returned`);
+      expect(res.body.errorCode).toBe('loan_already_returned');
     });
 
     it('does not delete a book with loan history', async () => {
@@ -1640,9 +1637,7 @@ describe('Library API (e2e)', () => {
         .send({ bookId, memberId: await createMember() })
         .expect(201);
       const res = await http.delete(`/books/${bookId}`).expect(409);
-      expect(res.body.message).toBe(
-        'Cannot delete a book that has loan history',
-      );
+      expect(res.body.errorCode).toBe('book_has_loans');
       expect(await copiesOf(bookId)).toHaveLength(1);
     });
 
@@ -1874,7 +1869,8 @@ describe('Library API (e2e)', () => {
 
     it('returns 404 for an unknown member', async () => {
       const res = await http.get(`/members/${UNKNOWN_ID}/loans`).expect(404);
-      expect(res.body.message).toBe(`Member ${UNKNOWN_ID} not found`);
+      expect(res.body.errorCode).toBe('member_not_found');
+      expect(res.body.details).toEqual({ memberId: UNKNOWN_ID });
     });
 
     it('returns 400 for an invalid member id', async () => {
